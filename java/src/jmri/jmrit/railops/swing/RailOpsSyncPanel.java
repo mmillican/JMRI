@@ -31,6 +31,7 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
 
     JButton refreshCountsButton = new JButton(Bundle.getMessage("SyncRefreshCounts"));
     JButton openSettingsButton = new JButton(Bundle.getMessage("SettingsMenu"));
+    JButton mapLookupsButton = new JButton(Bundle.getMessage("MappingOpen"));
 
     private final JLabel localLocomotiveCountLabel = new JLabel("0");
     private final JLabel localCarCountLabel = new JLabel("0");
@@ -96,10 +97,12 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         panelActions.setLayout(new GridBagLayout());
         panelActions.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("SyncActions")));
         UiHelper.addItemToGrid(panelActions, refreshCountsButton, 0, 0);
+        UiHelper.addItemToGrid(panelActions, mapLookupsButton, 1, 0);
         add(panelActions);
 
         openSettingsButton.addActionListener(ae -> new RailOpsSettingsAction().actionPerformed(ae));
         refreshCountsButton.addActionListener(ae -> refreshLocalRoster());
+        mapLookupsButton.addActionListener(ae -> openMapping());
 
         refreshLocalRoster();
         refreshConfigWarning();
@@ -108,7 +111,16 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
     }
 
     private void refreshConfigWarning() {
-        _configWarningPanel.setVisible(ApiSettings.getApiKey().isEmpty());
+        boolean noKey = ApiSettings.getApiKey().isEmpty();
+        _configWarningPanel.setVisible(noKey);
+        mapLookupsButton.setEnabled(!noKey);
+    }
+
+    private void openMapping() {
+        LookupMappingFrame frame = new LookupMappingFrame();
+        frame.initComponents();
+        frame.setLocationRelativeTo(this);
+        frame.setVisible(true);
     }
 
     private void refreshLocalRoster() {
