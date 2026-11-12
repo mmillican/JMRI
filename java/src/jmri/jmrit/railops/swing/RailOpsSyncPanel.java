@@ -32,6 +32,7 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
     JButton refreshCountsButton = new JButton(Bundle.getMessage("SyncRefreshCounts"));
     JButton openSettingsButton = new JButton(Bundle.getMessage("SettingsMenu"));
     JButton mapLookupsButton = new JButton(Bundle.getMessage("MappingOpen"));
+    JButton reconcileButton = new JButton(Bundle.getMessage("ReconcileOpen"));
 
     private final JLabel localLocomotiveCountLabel = new JLabel("0");
     private final JLabel localCarCountLabel = new JLabel("0");
@@ -98,11 +99,13 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         panelActions.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("SyncActions")));
         UiHelper.addItemToGrid(panelActions, refreshCountsButton, 0, 0);
         UiHelper.addItemToGrid(panelActions, mapLookupsButton, 1, 0);
+        UiHelper.addItemToGrid(panelActions, reconcileButton, 2, 0);
         add(panelActions);
 
         openSettingsButton.addActionListener(ae -> new RailOpsSettingsAction().actionPerformed(ae));
         refreshCountsButton.addActionListener(ae -> refreshLocalRoster());
         mapLookupsButton.addActionListener(ae -> openMapping());
+        reconcileButton.addActionListener(ae -> openReconcile());
 
         refreshLocalRoster();
         refreshConfigWarning();
@@ -114,10 +117,18 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         boolean noKey = ApiSettings.getApiKey().isEmpty();
         _configWarningPanel.setVisible(noKey);
         mapLookupsButton.setEnabled(!noKey);
+        reconcileButton.setEnabled(!noKey);
     }
 
     private void openMapping() {
         LookupMappingFrame frame = new LookupMappingFrame();
+        frame.initComponents();
+        frame.setLocationRelativeTo(this);
+        frame.setVisible(true);
+    }
+
+    private void openReconcile() {
+        ReconcileFrame frame = new ReconcileFrame();
         frame.initComponents();
         frame.setLocationRelativeTo(this);
         frame.setVisible(true);
