@@ -1,0 +1,131 @@
+package jmri.jmrit.railops.api.model;
+
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import jmri.jmrit.railops.api.Patch;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Request bodies for the {@code /api/sync} write endpoints.
+ * <p>
+ * Upsert rows use {@link Patch} for attributes: absent leaves the server value
+ * alone, {@link Patch#clear()} clears it. Every field starts absent, so a row only
+ * carries what the caller sets. Identity fields ({@code railroadId},
+ * {@code roadNumber}) are always sent.
+ */
+@SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+public final class SyncRequests {
+
+    private SyncRequests() {
+    }
+
+    /**
+     * Shared row identity. The server resolves the target by {@code id}, then by the
+     * link on {@code externalId}, then by natural key if {@code matchNaturalKey}, else creates.
+     */
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public abstract static class UpsertRow {
+        /** Echoed back on the result row so the caller can match them up. */
+        public String clientRowId;
+        /** The JMRI operations ID (road + number). */
+        public String externalId;
+        public String id;
+        public boolean matchNaturalKey;
+        public String railroadId;
+        public String roadNumber;
+        /** Stored on the link; null keeps the current value. */
+        public String externalFingerprint;
+    }
+
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class CarUpsertRow extends UpsertRow {
+        /** Required when the row creates a car. */
+        public Patch<String> carTypeId = Patch.absent();
+        public Patch<BigDecimal> capacity = Patch.absent();
+        public Patch<Integer> length = Patch.absent();
+        public Patch<Integer> emptyWeight = Patch.absent();
+        public Patch<Integer> loadedWeight = Patch.absent();
+        public Patch<String> color = Patch.absent();
+        public Patch<String> manufacturerId = Patch.absent();
+        public Patch<String> buildDate = Patch.absent();
+        public Patch<String> rebuildDate = Patch.absent();
+        public Patch<String> acquiredOn = Patch.absent();
+        public Patch<BigDecimal> purchasePrice = Patch.absent();
+        public Patch<String> notes = Patch.absent();
+    }
+
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class LocomotiveUpsertRow extends UpsertRow {
+        /** Required when the row creates a locomotive. */
+        public Patch<String> locomotiveModelId = Patch.absent();
+        public Patch<Integer> horsePower = Patch.absent();
+        public Patch<Integer> length = Patch.absent();
+        /** Prototype weight. Not JMRI's model weight. */
+        public Patch<Integer> weight = Patch.absent();
+        public Patch<String> manufacturerId = Patch.absent();
+        public Patch<String> acquiredOn = Patch.absent();
+        public Patch<BigDecimal> purchasePrice = Patch.absent();
+        public Patch<String> notes = Patch.absent();
+    }
+
+    /**
+     * Body for both upsert endpoints, up to {@code 200} rows of one kind.
+     *
+     * @param <T> {@link CarUpsertRow} or {@link LocomotiveUpsertRow}
+     */
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class UpsertRequest<T extends UpsertRow> {
+        public String installationId;
+        public List<T> items = new ArrayList<>();
+    }
+
+    /** Body for both fetch endpoints, up to {@code 500} IDs of one kind. */
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class FetchRequest {
+        public List<String> ids = new ArrayList<>();
+    }
+
+    /**
+     * One link to upsert. Roster links key on the entity (repointing
+     * {@code externalId} after a JMRI renumber); lookup links key on
+     * {@code externalId} (remapping a JMRI value).
+     */
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class LinkUpsertItem {
+        public EntityType entityType;
+        public String entityId;
+        public String externalId;
+        /** Lookups only. Null keeps an existing link's flag. */
+        public Boolean isPrimary;
+        public String externalFingerprint;
+    }
+
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class LinksUpsertRequest {
+        public String installationId;
+        public List<LinkUpsertItem> items = new ArrayList<>();
+    }
+
+    /** One conflict to record. {@code id} is generated by the add-on so a resend is a no-op. */
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class ConflictRecordItem {
+        public String id;
+        public EntityType entityType;
+        public String entityId;
+        public String fieldName;
+        /** Null while the user has not chosen. */
+        public WinningSide winningSide;
+        public String winningValue;
+        public String losingValue;
+        public String detectedUtc;
+        public String resolvedUtc;
+    }
+
+    @SuppressFBWarnings(value = "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD", justification = "Serialized by Jackson")
+    public static class ConflictsRecordRequest {
+        public String installationId;
+        public List<ConflictRecordItem> items = new ArrayList<>();
+    }
+}
