@@ -1,38 +1,15 @@
 package jmri.jmrit.railops.swing;
 
+import apps.gui3.tabbedpreferences.TabbedPreferencesAction;
+
 import jmri.jmrit.railops.Bundle;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
-import org.slf4j.LoggerFactory;
 
-import javax.swing.*;
-import java.awt.*;
-import java.awt.event.ActionEvent;
+/**
+ * Opens JMRI's preferences window at the RailOps Sync pane.
+ */
+public class RailOpsSettingsAction extends TabbedPreferencesAction {
 
-public class RailOpsSettingsAction extends AbstractAction {
     public RailOpsSettingsAction() {
-        super(Bundle.getMessage("SettingsMenu"));
+        super(Bundle.getMessage("SettingsMenu"), RailOpsPreferencesPanel.PREFERENCES_ITEM);
     }
-
-    static RailOpsSettingsFrame railOpsSettingsFrame = null;
-
-    @Override
-    @SuppressFBWarnings(value = "ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD", justification = "Only one OperationsSetupFrame")
-    public void actionPerformed(ActionEvent e) {
-        log.info("open settings...");
-
-        if (railOpsSettingsFrame == null || !railOpsSettingsFrame.isVisible()) {
-
-            log.info("init settings panel...");
-
-            railOpsSettingsFrame = new RailOpsSettingsFrame();
-            railOpsSettingsFrame.initComponents();
-        }
-
-        railOpsSettingsFrame.setExtendedState(Frame.NORMAL);
-        railOpsSettingsFrame.setVisible(true);
-
-        log.info("settings visible: {}", railOpsSettingsFrame.isVisible());
-    }
-
-    private final static org.slf4j.Logger log = LoggerFactory.getLogger(RailOpsSettingsAction.class);
 }

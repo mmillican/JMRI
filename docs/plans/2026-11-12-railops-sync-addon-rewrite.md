@@ -190,6 +190,9 @@ Steps 1 to 4 can land without any user-visible sync.
    on `https://localhost:5001`, so the client does no special trust-store handling.
 3. Drop `RailOpsSettingsFrame` and `RailOpsSettingsAction` once the pane works, or keep the action
    as a shortcut that opens the preferences window at this pane.
+   Done 2026-11-12: the frame and old panel are gone; `RailOpsSettingsAction` now extends
+   `apps.gui3.tabbedpreferences.TabbedPreferencesAction` and opens the pane. That is the add-on's
+   one dependency on the `apps` package; no architecture rule forbids it.
 
 ### 4. JMRI adapters and field specs
 
