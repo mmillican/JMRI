@@ -231,6 +231,19 @@ Steps 1 to 4 can land without any user-visible sync.
    not collapse values, RailOps assignments write the primary value.
 4. Tests: normalization, proposal, the "leave a mapped value alone" rule.
 
+   Done 2026-11-12: `engine/LookupMapper`, `engine/LookupMappingService`, `swing/LookupMappingFrame`
+   (opened from the Sync window). Choices:
+   - Only JMRI values in use (plus values that already have a link) are listed, not every name in
+     JMRI's lists.
+   - Unmatched values default to "not mapped". Nothing is created in RailOps unless the user picks
+     "Create in RailOps" (or "Create All Unmatched") and confirms.
+   - Creating a road uses the JMRI road as both name and reporting mark; roads over 10 characters
+     must be mapped to an existing railroad. A model is created with JMRI's type (Diesel, Electric
+     or Steam, otherwise Unknown) and hp.
+   - `isPrimary` is left to the server (first link primary). No UI to change the primary yet.
+   - Against the Mill Valley profile and local data: 56 of 71 roads, 12 of 20 car types and all 12
+     models get a suggested match.
+
 ### 6. First-run reconcile
 
 1. `engine/Reconciler`: handshake (stop if not compatible), record `headSequence`, page cars and
@@ -345,8 +358,12 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
 - **JMRI threading for operations writes.** Confirm `runOnLayout` versus `runOnGUI` for
   `CarManager` writes; operations frames listen to these managers on the EDT.
 - **Rolling stock property names** for renumber detection are unverified (step 8.1).
-- **Backend gaps to raise, not work around:** none known yet. Anything found during steps 2 to 7
-  goes in a note to `services-v2`, per `CLAUDE.md`.
+- **Backend gaps to raise, not work around.** Anything found during steps 2 to 7 goes in a note to
+  `services-v2`, per `CLAUDE.md`. So far:
+  - `POST /api/car-types`, `/api/locomotive-models` and `/api/railroads` return `400` with a bare
+    domain error (`{code, name}`) rather than problem details, and a duplicate name or reporting
+    mark is a `400`, not a `409`. The add-on reads both shapes, but the error contract should be
+    consistent.
 
 ## Out of scope
 
