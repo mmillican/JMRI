@@ -128,4 +128,23 @@ public final class SyncRequests {
         public String installationId;
         public List<ConflictRecordItem> items = new ArrayList<>();
     }
+
+    /** {@code POST /api/car-types}. Name is required, at most 100 characters. */
+    public static class CreateCarTypeRequest {
+        public String name;
+    }
+
+    /** {@code POST /api/locomotive-models}. Name (200) and type (50) are required. */
+    public static class CreateLocomotiveModelRequest {
+        public String name;
+        /** RailOps uses Diesel, Electric, Steam and Unknown. */
+        public String type;
+        public Integer horsepower;
+    }
+
+    /** {@code POST /api/railroads}. Name (200) and reporting mark (10) are required; marks are unique. */
+    public static class CreateRailroadRequest {
+        public String name;
+        public String reportingMark;
+    }
 }

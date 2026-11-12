@@ -15,6 +15,10 @@ import java.util.Map;
  * FluentValidation failures (an array of objects with {@code propertyName} and
  * {@code errorMessage}); ASP.NET's own model validation sends a map of field
  * name to messages. Both are kept as raw JSON and flattened by {@link #describe()}.
+ * <p>
+ * Some older endpoints (the lookup creates) return a domain error instead:
+ * {@code {"code": "Railroad.ReportingMarkAlreadyExists", "name": "A railroad with ..."}}.
+ * Those land in {@link #code} and {@link #name}.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @SuppressFBWarnings(value = {"UWF_UNWRITTEN_PUBLIC_OR_PROTECTED_FIELD", "URF_UNREAD_PUBLIC_OR_PROTECTED_FIELD"},
@@ -26,6 +30,10 @@ public class ProblemDetails {
     public String detail;
     public String instance;
     public JsonNode errors;
+    /** Domain error code, from endpoints that return an error rather than problem details. */
+    public String code;
+    /** Domain error message that goes with {@link #code}. */
+    public String name;
 
     /**
      * @return title, detail and any validation messages joined for display, or null when empty
@@ -37,6 +45,9 @@ public class ProblemDetails {
         }
         if (detail != null && !detail.isEmpty()) {
             sb.append(sb.length() > 0 ? ": " : "").append(detail);
+        }
+        if (sb.length() == 0 && name != null && !name.isEmpty()) {
+            sb.append(name);
         }
         List<String> messages = errorMessages();
         if (!messages.isEmpty()) {

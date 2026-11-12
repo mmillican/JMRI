@@ -248,6 +248,21 @@ public class RailOpsClient {
                 RosterModels.Railroad.class));
     }
 
+    public RosterModels.CarType createCarType(SyncRequests.CreateCarTypeRequest body)
+            throws ApiException, InterruptedException {
+        return post("api/car-types", body, new TypeReference<RosterModels.CarType>() {}, false);
+    }
+
+    public RosterModels.LocomotiveModel createLocomotiveModel(SyncRequests.CreateLocomotiveModelRequest body)
+            throws ApiException, InterruptedException {
+        return post("api/locomotive-models", body, new TypeReference<RosterModels.LocomotiveModel>() {}, false);
+    }
+
+    public RosterModels.Railroad createRailroad(SyncRequests.CreateRailroadRequest body)
+            throws ApiException, InterruptedException {
+        return post("api/railroads", body, new TypeReference<RosterModels.Railroad>() {}, false);
+    }
+
     /** Manufacturers are global and not in the change feed, so re-read them each sync. */
     public List<RosterModels.Manufacturer> getAllManufacturers() throws ApiException, InterruptedException {
         return getAll((p, s) -> getPage("api/model-manufacturers", pageQuery("page", "pageSize", p, s),
