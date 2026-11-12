@@ -3,7 +3,9 @@ package jmri.jmrit.railops.fields;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import jmri.jmrit.operations.rollingstock.RollingStock;
 import jmri.jmrit.railops.api.model.SyncRequests;
@@ -28,12 +30,27 @@ public final class Fingerprint {
      * @return 64 lower-case hex digits
      */
     public static <J extends RollingStock> String of(J item, List<? extends FieldSpec<J, ?, ? extends SyncRequests.UpsertRow>> fields) {
-        StringBuilder sb = new StringBuilder();
+        Map<FieldSpec<J, ?, ?>, String> values = new LinkedHashMap<>();
         for (FieldSpec<J, ?, ?> f : fields) {
+            values.put(f, f.readJmri(item));
+        }
+        return of(values);
+    }
+
+    /**
+     * @param <J>    the JMRI item type
+     * @param values an item's normalized JMRI values in field order, as read by
+     *               {@link FieldSpec#readJmri}
+     * @return 64 lower-case hex digits
+     */
+    public static <J extends RollingStock> String of(Map<? extends FieldSpec<J, ?, ?>, String> values) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<? extends FieldSpec<J, ?, ?>, String> e : values.entrySet()) {
+            FieldSpec<J, ?, ?> f = e.getKey();
             if (f.isIdentity() || f.isComment()) {
                 continue;
             }
-            String v = f.readJmri(item);
+            String v = e.getValue();
             sb.append(f.getName()).append('=').append(v == null ? "" : v).append('\n');
         }
         return sha256(sb.toString());

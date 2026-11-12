@@ -55,6 +55,28 @@ public class SyncStateStoreTest {
     }
 
     @Test
+    public void trackedItemsRoundTripWithAbsentAndUnknownFields() throws IOException {
+        SyncStateStore store = new SyncStateStore();
+        java.util.Map<String, String> shadow = new java.util.LinkedHashMap<>();
+        shadow.put("color", "Red");
+        shadow.put("built", null);
+        store.getState().getCars().put("car-1", new TrackedItem("MVL1", shadow));
+        store.getState().setReconcileSequence(7L);
+        store.save();
+
+        SyncState reloaded = new SyncStateStore().getState();
+
+        TrackedItem t = reloaded.getTracked(jmri.jmrit.railops.api.model.EntityType.CAR).get("car-1");
+        assertEquals("MVL1", t.getExternalId());
+        assertEquals("Red", t.getShadow().get("color"));
+        assertTrue(t.getShadow().containsKey("built"), "agreed absent is kept");
+        assertNull(t.getShadow().get("built"));
+        assertFalse(t.getShadow().containsKey("length"), "no baseline stays missing");
+        assertEquals(7L, reloaded.getReconcileSequence());
+        assertTrue(reloaded.getLocomotives().isEmpty());
+    }
+
+    @Test
     public void ignoresUnknownFields() throws IOException {
         Path path = new SyncStateStore().getFilePath();
         write(path, "{\"schemaVersion\":1,\"installationId\":\"" + UUID.randomUUID()
