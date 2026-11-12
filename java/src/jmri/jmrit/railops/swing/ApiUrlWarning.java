@@ -1,5 +1,6 @@
 package jmri.jmrit.railops.swing;
 
+import jmri.jmrit.railops.Bundle;
 import jmri.jmrit.railops.config.ApiSettings;
 
 import javax.swing.*;
@@ -23,7 +24,7 @@ public class ApiUrlWarning extends JPanel {
     public void refresh() {
         if (ApiSettings.isNonDefaultApiUrl()) {
             setVisible(true);
-            _apiUrlWarningLabel.setText(String.format("WARNING: API URL is set to %s", ApiSettings.getApiUrl()));
+            _apiUrlWarningLabel.setText(Bundle.getMessage("ApiUrlWarning", ApiSettings.getApiUrl()));
         } else {
             setVisible(false);
         }

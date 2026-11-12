@@ -1,5 +1,6 @@
 package jmri.jmrit.railops.swing;
 
+import jmri.jmrit.railops.Bundle;
 import jmri.jmrit.swing.ToolsMenuAction;
 import jmri.util.swing.JmriAbstractAction;
 import jmri.util.swing.JmriPanel;
@@ -23,7 +24,7 @@ public class RailOpsSyncAction extends JmriAbstractAction implements ToolsMenuAc
     }
 
     public RailOpsSyncAction() {
-        this ("RailOps Sync");
+        this(Bundle.getMessage("SyncTitle"));
     }
 
     public JmriPanel makePanel() {

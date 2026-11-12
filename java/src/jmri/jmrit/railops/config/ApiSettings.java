@@ -1,15 +1,17 @@
 package jmri.jmrit.railops.config;
 
-import jmri.Disposable;
 import jmri.InstanceManager;
 import jmri.InstanceManagerAutoDefault;
 import jmri.beans.PropertyChangeSupport;
-import jmri.jmrit.operations.setup.AutoSave;
 import org.jdom2.Element;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-public class ApiSettings extends PropertyChangeSupport implements InstanceManagerAutoDefault, Disposable {
+/**
+ * Connection settings for the RailOps API: base URL and API key.
+ * Persisted by {@link RailOpsXml}.
+ */
+public class ApiSettings extends PropertyChangeSupport implements InstanceManagerAutoDefault {
     private static final String NONE = "";
 
     private static final String element_auth = "auth";
@@ -94,9 +96,4 @@ public class ApiSettings extends PropertyChangeSupport implements InstanceManage
     }
 
     private static final Logger log = LoggerFactory.getLogger(ApiSettings.class);
-
-    @Override
-    public void dispose() {
-        AutoSave.stop();
-    }
 }

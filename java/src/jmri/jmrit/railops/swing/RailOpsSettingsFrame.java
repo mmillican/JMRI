@@ -1,13 +1,14 @@
 package jmri.jmrit.railops.swing;
 
 import jmri.jmrit.operations.setup.Control;
+import jmri.jmrit.railops.Bundle;
 import jmri.util.JmriJFrame;
 
 import java.awt.*;
 
 public class RailOpsSettingsFrame extends JmriJFrame {
     public RailOpsSettingsFrame() {
-        super("RailOps Settings");
+        super(Bundle.getMessage("SettingsTitle"));
 
         setEscapeKeyClosesWindow(true);
 

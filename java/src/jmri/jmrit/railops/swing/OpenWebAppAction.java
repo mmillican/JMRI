@@ -10,7 +10,7 @@ import java.net.URI;
 public class OpenWebAppAction extends AbstractAction {
 
     public OpenWebAppAction() {
-        super("Open Web App");
+        super(Bundle.getMessage("OpenWebApp"));
     }
 
     @Override

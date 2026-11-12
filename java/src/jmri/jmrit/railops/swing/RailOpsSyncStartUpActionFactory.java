@@ -1,5 +1,6 @@
 package jmri.jmrit.railops.swing;
 
+import jmri.jmrit.railops.Bundle;
 import jmri.util.startup.AbstractStartupActionFactory;
 import jmri.util.startup.StartupActionFactory;
 import org.openide.util.lookup.ServiceProvider;
@@ -13,7 +14,7 @@ public class RailOpsSyncStartUpActionFactory extends AbstractStartupActionFactor
     @Override
     public String getTitle(@Nonnull Class<?> clazz, @Nonnull Locale locale) throws IllegalArgumentException {
         if (clazz.equals(jmri.jmrit.railops.swing.RailOpsSyncAction.class)) {
-            return "Open RailOps Sync";
+            return Bundle.getMessage(locale, "StartupOpenSync");
         }
         throw new IllegalArgumentException(clazz.getName() + " is not supported by " + this.getClass().getName());
     }

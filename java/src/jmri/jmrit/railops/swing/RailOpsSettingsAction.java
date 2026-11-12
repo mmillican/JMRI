@@ -1,5 +1,6 @@
 package jmri.jmrit.railops.swing;
 
+import jmri.jmrit.railops.Bundle;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.slf4j.LoggerFactory;
 
@@ -9,7 +10,7 @@ import java.awt.event.ActionEvent;
 
 public class RailOpsSettingsAction extends AbstractAction {
     public RailOpsSettingsAction() {
-        super("Settings");
+        super(Bundle.getMessage("SettingsMenu"));
     }
 
     static RailOpsSettingsFrame railOpsSettingsFrame = null;
