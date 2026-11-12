@@ -260,6 +260,32 @@ Steps 1 to 4 can land without any user-visible sync.
 5. Run cars first, end to end, then locomotives. Progress bar with counts and a Cancel that stops
    between batches.
 
+   Done 2026-11-12: `engine/Reconciler`, `engine/ReconcileItem`, `engine/RosterKind`,
+   `swing/ReconcileFrame` (opened from the Sync window with "Match Cars and Engines..."), and
+   `state/TrackedItem` for the per-item shadows. Choices and findings:
+   - Approved matches are sent by `id` rather than `matchNaturalKey`. The server writes the link
+     for any resolved row (`SyncRowResolver.WriteLink`), and `id` pins the exact pair the user
+     approved. Natural keys compare the road number exactly (the server uses ordinal comparison).
+   - RailOps-only items created in JMRI are linked with a no-change upsert by `id`, so every link
+     goes through one path and returns the `item` for the shadow.
+   - Defaults: pairs are linked; JMRI-only and RailOps-only items are skipped unless the user
+     picks "Create" (per row or "Create All"). Already linked items are counted, not listed.
+   - First-run field rules: equal values agree; an empty side is filled from the other; otherwise
+     RailOps wins (it owns every Phase 1 field). A comment that differs, and engine length and hp
+     (on the JMRI model), are left as they are and get no shadow, so the incremental sync treats
+     them as undecided. Length and hp are written to a model only when it has no value.
+   - Held: unmapped road, type or model; a built date RailOps cannot store; a JMRI item with no
+     car type or model (RailOps requires one to create); a natural key whose RailOps item is linked
+     to another JMRI ID; a RailOps item whose road and number JMRI already has.
+   - A RailOps lookup with no JMRI link is registered under its own name and linked when an
+     approved item needs it. A name already linked to another lookup is not reused.
+   - The head sequence is recorded at the first load and kept across cancelled runs. It becomes
+     the cursor when a run finishes both kinds; the replay itself is step 7's first pull.
+   - `ThreadingUtil.runOnLayout` is `runOnGUI` in JMRI 5.x, so operations writes already run on
+     the EDT (resolves that risk).
+   - Not done here: skipped items are not remembered, so they show again next time; step 7 must
+     ignore unlinked RailOps items in the feed. Not yet run against live data.
+
 ### 7. Incremental sync engine
 
 1. Pull: page `GET /api/sync/changes` from the cursor until `hasMore` is false. Group IDs by type;
@@ -355,8 +381,8 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
   documented forms are converted and anything else is held, not sent. See step 4.
 - **API key at rest.** The key sits in plain text in `railops.xml`, as it does today. Acceptable for
   a hobby desktop app, but note it in the user docs.
-- **JMRI threading for operations writes.** Confirm `runOnLayout` versus `runOnGUI` for
-  `CarManager` writes; operations frames listen to these managers on the EDT.
+- **JMRI threading for operations writes (resolved 2026-11-12).** `runOnLayout` delegates to
+  `runOnGUI` in JMRI 5.x, so writes run on the EDT, where operations frames listen.
 - **Rolling stock property names** for renumber detection are unverified (step 8.1).
 - **Backend gaps to raise, not work around.** Anything found during steps 2 to 7 goes in a note to
   `services-v2`, per `CLAUDE.md`. So far:
