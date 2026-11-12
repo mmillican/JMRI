@@ -145,6 +145,36 @@ public class OperationsRosterTest extends OperationsTestCase {
     }
 
     @Test
+    public void countsLookupUsage() throws Exception {
+        Car a = roster.createCar("MVL", "1");
+        a.setTypeName("Boxcar");
+        Car b = roster.createCar("MVL", "2");
+        b.setTypeName("boxcar");
+        roster.createCar("SP", "3");
+        Engine e = roster.createEngine("MVL", "3001");
+        e.setModel("SD40-2");
+
+        Map<jmri.jmrit.railops.api.model.EntityType, Map<String, Integer>> usage = roster.lookupUsage();
+
+        assertEquals(Map.of("MVL", 3, "SP", 1), usage.get(jmri.jmrit.railops.api.model.EntityType.RAILROAD));
+        assertEquals(Map.of("Boxcar", 1, "boxcar", 1), usage.get(jmri.jmrit.railops.api.model.EntityType.CAR_TYPE),
+                "values are exact; blank types are skipped");
+        assertEquals(Map.of("SD40-2", 1), usage.get(jmri.jmrit.railops.api.model.EntityType.LOCOMOTIVE_MODEL));
+    }
+
+    @Test
+    public void modelDetails() throws Exception {
+        Engine e = roster.createEngine("MVL", "3001");
+        e.setModel("RailOps Model Y");
+        e.setHp("2500");
+        e.setTypeName("Diesel");
+
+        assertEquals("2500", roster.getModelHorsepower("RailOps Model Y"));
+        assertEquals("Diesel", roster.getModelType("RailOps Model Y"));
+        assertNull(roster.getModelHorsepower("No Such Model"));
+    }
+
+    @Test
     public void lengthUnit() {
         Setup.setLengthUnit(Setup.FEET);
         assertFalse(roster.isMetric());

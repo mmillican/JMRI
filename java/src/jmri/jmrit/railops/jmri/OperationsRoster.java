@@ -1,6 +1,8 @@
 package jmri.jmrit.railops.jmri;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.TreeMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -16,7 +18,9 @@ import jmri.jmrit.operations.rollingstock.cars.Car;
 import jmri.jmrit.operations.rollingstock.cars.CarManager;
 import jmri.jmrit.operations.rollingstock.engines.Engine;
 import jmri.jmrit.operations.rollingstock.engines.EngineManager;
+import jmri.jmrit.operations.rollingstock.engines.EngineModels;
 import jmri.jmrit.operations.setup.Setup;
+import jmri.jmrit.railops.api.model.EntityType;
 import jmri.jmrit.railops.fields.CarFields;
 import jmri.jmrit.railops.fields.EngineFields;
 import jmri.jmrit.railops.fields.FieldSpec;
@@ -83,6 +87,59 @@ public class OperationsRoster {
     @CheckForNull
     public Engine findEngine(String road, String number) {
         return onLayout(() -> _engines.getByRoadAndNumber(road, number));
+    }
+
+    /**
+     * Count how many cars and engines use each road, car type and engine model.
+     *
+     * @return for {@link EntityType#RAILROAD}, {@link EntityType#CAR_TYPE} and
+     *         {@link EntityType#LOCOMOTIVE_MODEL}: normalized JMRI value to number of items, sorted
+     */
+    public Map<EntityType, Map<String, Integer>> lookupUsage() {
+        return onLayout(() -> {
+            Map<EntityType, Map<String, Integer>> usage = new EnumMap<>(EntityType.class);
+            usage.put(EntityType.RAILROAD, new TreeMap<>());
+            usage.put(EntityType.CAR_TYPE, new TreeMap<>());
+            usage.put(EntityType.LOCOMOTIVE_MODEL, new TreeMap<>());
+            for (Car car : _cars.getList()) {
+                count(usage.get(EntityType.RAILROAD), CarFields.ROAD.readJmri(car));
+                count(usage.get(EntityType.CAR_TYPE), CarFields.TYPE.readJmri(car));
+            }
+            for (Engine engine : _engines.getList()) {
+                count(usage.get(EntityType.RAILROAD), EngineFields.ROAD.readJmri(engine));
+                count(usage.get(EntityType.LOCOMOTIVE_MODEL), EngineFields.MODEL.readJmri(engine));
+            }
+            return usage;
+        });
+    }
+
+    private static void count(Map<String, Integer> counts, @CheckForNull String value) {
+        if (value != null) {
+            counts.merge(value, 1, Integer::sum);
+        }
+    }
+
+    /**
+     * @param model a JMRI engine model name
+     * @return the model's JMRI type (Diesel, Steam and so on), or null when not set
+     */
+    @CheckForNull
+    public String getModelType(String model) {
+        return onLayout(() -> blankToNull(InstanceManager.getDefault(EngineModels.class).getModelType(model)));
+    }
+
+    /**
+     * @param model a JMRI engine model name
+     * @return the model's horsepower text, or null when not set
+     */
+    @CheckForNull
+    public String getModelHorsepower(String model) {
+        return onLayout(() -> blankToNull(InstanceManager.getDefault(EngineModels.class).getModelHorsepower(model)));
+    }
+
+    @CheckForNull
+    private static String blankToNull(@CheckForNull String s) {
+        return s == null || s.trim().isEmpty() ? null : s.trim();
     }
 
     /**
