@@ -207,6 +207,18 @@ Steps 1 to 4 can land without any user-visible sync.
    `java/test/jmri/jmrit/operations/`): read and write each field, `Unknown` maps to absent, JMRI-only
    fields are untouched after a write.
 
+   Done 2026-11-12 (`fields/`, `jmri/OperationsRoster`). Findings from JMRI source, the Mill Valley
+   profile and the local API:
+   - Car length is a whole-number string in the profile's unit (feet there; meters are converted,
+     lossily, so the merger must compare each side in its own form).
+   - JMRI `built` is free text documented as `YYYY`, `MM-YY` (1900s) or `MM-YYYY`. RailOps accepts
+     `YYYY` and `MM/YYYY` and silently stores anything else as unknown, so other text is held.
+   - **Engine length lives on the model too**, not just hp. Both are flagged `onModel`.
+   - The API returns null for unknown length, hp and build date, and `""` or null for empty notes.
+   - Renaming road or number into an ID another item holds makes JMRI dispose one of them. The
+     adapter refuses that, and orders the two setters so the intermediate ID is free.
+   - The fingerprint leaves out road, number (a renumber changes them) and comment (a setting).
+
 ### 5. Lookup mapping
 
 1. `engine/LookupMapper`: load RailOps lookups and lookup links, build JMRI text to RailOps ID maps
@@ -323,11 +335,11 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
 
 - **Packaging location (decided 2026-11-12).** A new top-level `railops-addon/` folder holds the
   add-on JAR build. It sits outside the package but touches no upstream files.
-- **Engine hp lives on the JMRI model.** Two RailOps locomotives of the same model with different
-  hp cannot both be represented in JMRI. Proposal: JMRI model hp takes the value from the most
-  recently synced locomotive and the others log a conflict. Confirm.
-- **Car `built` format.** JMRI allows free text; RailOps `buildDate` is a string with its own
-  rules. Unparseable JMRI values should be held, not sent. Verify the RailOps format in the spec.
+- **Engine hp and length live on the JMRI model.** Two RailOps locomotives of the same model with
+  different hp or length cannot both be represented in JMRI. Proposal: the JMRI model takes the
+  value from the most recently synced locomotive and the others log a conflict. Confirm.
+- **Car `built` format (resolved 2026-11-12).** RailOps accepts `YYYY` and `MM/YYYY`; JMRI's
+  documented forms are converted and anything else is held, not sent. See step 4.
 - **API key at rest.** The key sits in plain text in `railops.xml`, as it does today. Acceptable for
   a hobby desktop app, but note it in the user docs.
 - **JMRI threading for operations writes.** Confirm `runOnLayout` versus `runOnGUI` for
