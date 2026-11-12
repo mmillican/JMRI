@@ -248,6 +248,29 @@ public class LookupMappingTableModel extends AbstractTableModel {
         }
     }
 
+    /**
+     * @param row a model row
+     * @return how the row's status is highlighted: pending changes stand out
+     */
+    ChangeRenderer.Highlight highlight(int row) {
+        LookupMapper.Row r = _rows.get(row);
+        Choice c = _choices.get(row);
+        if (c.isCreate()) {
+            return ChangeRenderer.Highlight.ADD;
+        }
+        if (c.isNone()) {
+            return r.getLink() != null ? ChangeRenderer.Highlight.REMOVE
+                    : r.getUsage() > 0 ? ChangeRenderer.Highlight.NONE : ChangeRenderer.Highlight.QUIET;
+        }
+        if (r.getMapped() != null && r.getMapped().getId().equals(c.getLookup().getId())) {
+            return ChangeRenderer.Highlight.NONE;
+        }
+        if (!r.isLinkedToDeleted() && r.getProposed() != null && r.getProposed().getId().equals(c.getLookup().getId())) {
+            return ChangeRenderer.Highlight.SUGGEST;
+        }
+        return ChangeRenderer.Highlight.CHANGE;
+    }
+
     static String status(LookupMapper.Row r, Choice c) {
         if (c.isCreate()) {
             return Bundle.getMessage("MappingStatusCreate");

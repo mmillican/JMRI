@@ -5,16 +5,13 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
+import java.util.StringJoiner;
 import java.util.concurrent.ExecutionException;
 
-import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
@@ -43,7 +40,7 @@ import org.slf4j.LoggerFactory;
  */
 public class LookupMappingFrame extends JmriJFrame {
 
-    private final JLabel _status = new JLabel(" ");
+    private final SummaryPanel _summary = new SummaryPanel(Bundle.getMessage("MappingHelp"));
     private final JTabbedPane _tabs = new JTabbedPane();
     private final JButton _createAll = new JButton(Bundle.getMessage("MappingCreateAll"));
     private final JButton _save = new JButton(Bundle.getMessage("MappingSave"));
@@ -68,18 +65,13 @@ public class LookupMappingFrame extends JmriJFrame {
         super(Bundle.getMessage("MappingTitle"));
         setEscapeKeyClosesWindow(true);
 
-        JPanel top = new JPanel(new BorderLayout());
-        top.setBorder(BorderFactory.createEmptyBorder(8, 8, 4, 8));
-        top.add(new JLabel(Bundle.getMessage("MappingHelp")), BorderLayout.NORTH);
-        top.add(_status, BorderLayout.SOUTH);
-
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttons.add(_createAll);
         buttons.add(_reload);
         buttons.add(_save);
 
         getContentPane().setLayout(new BorderLayout());
-        getContentPane().add(top, BorderLayout.NORTH);
+        getContentPane().add(_summary, BorderLayout.NORTH);
         getContentPane().add(_tabs, BorderLayout.CENTER);
         getContentPane().add(buttons, BorderLayout.SOUTH);
 
@@ -103,7 +95,41 @@ public class LookupMappingFrame extends JmriJFrame {
     }
 
     private void showStatus(String message) {
-        _status.setText(message);
+        _summary.setStatus(message);
+    }
+
+    /** Refresh the summary lines from the current choices in every tab. */
+    private void updateSummary() {
+        if (_models.isEmpty()) {
+            _summary.setFound(" ");
+            _summary.setPending(" ", false);
+            return;
+        }
+        StringJoiner unmapped = new StringJoiner(", ");
+        int map = 0;
+        int create = 0;
+        int unmap = 0;
+        for (LookupMappingTableModel m : _models) {
+            unmapped.add(Bundle.getMessage("MappingSummaryPart", LookupMappingService.typeName(m.getType()),
+                    m.countUnmappedAfterChanges()));
+            for (LookupMappingService.Change c : m.getChanges()) {
+                switch (c.getAction()) {
+                    case CREATE:
+                        create++;
+                        break;
+                    case UNMAP:
+                        unmap++;
+                        break;
+                    default:
+                        map++;
+                        break;
+                }
+            }
+        }
+        _summary.setFound(Bundle.getMessage("MappingSummaryUnmapped", unmapped.toString()));
+        int changes = map + create + unmap;
+        _summary.setPending(changes == 0 ? Bundle.getMessage("MappingSummaryNone")
+                : Bundle.getMessage("MappingSummaryPending", map, create, unmap), changes > 0);
     }
 
     /**
@@ -124,21 +150,7 @@ public class LookupMappingFrame extends JmriJFrame {
                     RailOpsClient.PROTOCOL_VERSION, h.minSupportedProtocolVersion, h.protocolVersion));
         }
         String installationId = SyncStateStore.getDefault().getState().getInstallationId();
-        Map<EntityType, List<LookupMapper.Lookup>> lookups = new EnumMap<>(EntityType.class);
-        List<LookupMapper.Lookup> railroads = new ArrayList<>();
-        client.getAllRailroads().forEach(r -> railroads.add(LookupMapper.Lookup.of(r)));
-        lookups.put(EntityType.RAILROAD, railroads);
-        List<LookupMapper.Lookup> types = new ArrayList<>();
-        client.getAllCarTypes().forEach(t -> types.add(LookupMapper.Lookup.of(t)));
-        lookups.put(EntityType.CAR_TYPE, types);
-        List<LookupMapper.Lookup> models = new ArrayList<>();
-        client.getAllLocomotiveModels().forEach(m -> models.add(LookupMapper.Lookup.of(m)));
-        lookups.put(EntityType.LOCOMOTIVE_MODEL, models);
-        List<SyncModels.Link> links = new ArrayList<>();
-        for (EntityType type : LookupMapper.TYPES) {
-            links.addAll(client.getAllLinks(installationId, type));
-        }
-        return new Loaded(installationId, new LookupMapper(lookups, links, roster.lookupUsage()));
+        return new Loaded(installationId, LookupMapper.fetch(client, installationId, roster.lookupUsage()));
     }
 
     void load() {
@@ -186,12 +198,16 @@ public class LookupMappingFrame extends JmriJFrame {
             table.getColumnModel().getColumn(LookupMappingTableModel.CHOICE_COLUMN)
                     .setCellEditor(new DefaultCellEditor(combo));
             table.getColumnModel().getColumn(LookupMappingTableModel.USAGE_COLUMN).setMaxWidth(80);
+            table.getColumnModel().getColumn(LookupMappingTableModel.STATUS_COLUMN)
+                    .setCellRenderer(new ChangeRenderer(model::highlight));
+            model.addTableModelListener(e -> updateSummary());
             _tabs.addTab(tabTitle(loaded.mapper, type), new JScrollPane(table));
         }
         if (selected < _tabs.getTabCount()) {
             _tabs.setSelectedIndex(selected);
         }
         showStatus(" ");
+        updateSummary();
         setButtons(true);
     }
 

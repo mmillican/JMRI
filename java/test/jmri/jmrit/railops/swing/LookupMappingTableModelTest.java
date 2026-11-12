@@ -74,6 +74,19 @@ public class LookupMappingTableModelTest {
     }
 
     @Test
+    public void pendingChangesAreHighlighted() {
+        assertEquals(ChangeRenderer.Highlight.NONE, model.highlight(index("Box-40")), "already mapped");
+        assertEquals(ChangeRenderer.Highlight.SUGGEST, model.highlight(index("Flat Car")));
+        assertEquals(ChangeRenderer.Highlight.NONE, model.highlight(index("Hopper")));
+        model.setChoice(index("Hopper"), LookupMappingTableModel.Choice.CREATE);
+        assertEquals(ChangeRenderer.Highlight.ADD, model.highlight(index("Hopper")));
+        model.setChoice(index("Old"), LookupMappingTableModel.Choice.NONE);
+        assertEquals(ChangeRenderer.Highlight.REMOVE, model.highlight(index("Old")));
+        model.setChoice(index("Box-40"), model.getOptions().get(model.getOptions().size() - 1));
+        assertEquals(ChangeRenderer.Highlight.CHANGE, model.highlight(index("Box-40")), "remapped");
+    }
+
+    @Test
     public void editsThroughTheTable() {
         assertTrue(model.isCellEditable(0, LookupMappingTableModel.CHOICE_COLUMN));
         assertFalse(model.isCellEditable(0, LookupMappingTableModel.VALUE_COLUMN));

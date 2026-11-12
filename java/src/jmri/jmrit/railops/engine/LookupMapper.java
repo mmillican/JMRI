@@ -14,6 +14,8 @@ import java.util.TreeMap;
 
 import javax.annotation.CheckForNull;
 
+import jmri.jmrit.railops.api.ApiException;
+import jmri.jmrit.railops.api.RailOpsClient;
 import jmri.jmrit.railops.api.model.EntityType;
 import jmri.jmrit.railops.api.model.RosterModels;
 import jmri.jmrit.railops.api.model.SyncModels;
@@ -226,6 +228,36 @@ public final class LookupMapper implements LookupResolver {
         for (EntityType type : TYPES) {
             _rows.put(type, buildRows(type, usage.getOrDefault(type, Map.of())));
         }
+    }
+
+    /**
+     * Load every RailOps lookup and this installation's lookup links. Blocks, so call it off
+     * the EDT.
+     *
+     * @param client         the API client
+     * @param installationId this profile's installation ID
+     * @param usage          JMRI value use counts by kind, from the JMRI roster
+     * @return the mapper
+     * @throws ApiException         if a call fails
+     * @throws InterruptedException if interrupted
+     */
+    public static LookupMapper fetch(RailOpsClient client, String installationId,
+            Map<EntityType, Map<String, Integer>> usage) throws ApiException, InterruptedException {
+        Map<EntityType, List<Lookup>> lookups = new EnumMap<>(EntityType.class);
+        List<Lookup> railroads = new ArrayList<>();
+        client.getAllRailroads().forEach(r -> railroads.add(Lookup.of(r)));
+        lookups.put(EntityType.RAILROAD, railroads);
+        List<Lookup> types = new ArrayList<>();
+        client.getAllCarTypes().forEach(t -> types.add(Lookup.of(t)));
+        lookups.put(EntityType.CAR_TYPE, types);
+        List<Lookup> models = new ArrayList<>();
+        client.getAllLocomotiveModels().forEach(m -> models.add(Lookup.of(m)));
+        lookups.put(EntityType.LOCOMOTIVE_MODEL, models);
+        List<SyncModels.Link> links = new ArrayList<>();
+        for (EntityType type : TYPES) {
+            links.addAll(client.getAllLinks(installationId, type));
+        }
+        return new LookupMapper(lookups, links, usage);
     }
 
     private List<Row> buildRows(EntityType type, Map<String, Integer> usage) {
