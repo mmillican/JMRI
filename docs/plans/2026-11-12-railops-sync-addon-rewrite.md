@@ -1,0 +1,344 @@
+# RailOps Sync add-on: Phase 1 rewrite
+
+**Date:** 2026-11-12
+**Status:** Proposed. No add-on code written.
+**Branch:** `railops-sync`
+
+Rewrite the JMRI add-on in `java/src/jmri/jmrit/railops/` so it does two-way roster sync (cars and
+locomotives) against the current RailOps sync API, replacing the 2024 one-way push that targets an
+API that no longer exists.
+
+## Goal
+
+A user drops one JAR into their JMRI settings `lib/` folder, enters an API key, and:
+
+- runs a first-time reconcile that matches their JMRI roster to RailOps, with lookups (car types,
+  locomotive models, roads) mapped and approved before anything is written;
+- from then on, gets field-level two-way sync of operations cars and engines, in the background,
+  without the UI freezing;
+- never gets duplicates from a retry or a renumber, never loses a value to a silent overwrite, and
+  never has anything deleted on either side without saying yes.
+
+Done means the verification list at the end passes against the Aspire stack with a real API key.
+
+## Context
+
+**Source of truth.** The contract is in the RailOps repos, and this plan does not restate it:
+
+- `services-v2/docs/plans/2026-10-09-jmri-plugin-integration.md`: field owners, shadow values,
+  conflicts, deletes, offline queue, field mapping tables.
+- `services-v2/docs/plans/2026-11-04-jmri-sync-phase-1-backend.md`: endpoints, row resolution, link
+  keys, lookup mapping, error codes.
+- `app-v2/docs/api-spec.json`: request and response schemas.
+
+**The backend is built.** `services-v2` has shipped the change log and feed (`bb58383`), renumber and
+the unique locomotive index (`58360f3`), links, fetch and upsert (`6d35bd1`), 409 on unique
+violations (`e7119a1`), and handshake and conflicts (`9ea0957`). The OpenAPI export lists every
+`/api/sync/*` route. Phase 1 is now blocked only on the add-on.
+
+**Things the spec does not make obvious:**
+
+- `Optional<T>` fields (`StringOptional`, `GuidOptional`, `Int32NullableOptional` and so on) show up
+  in the OpenAPI as `{ value, isSet }` objects. On the wire they are plain values:
+  `OptionalJsonConverterFactory` treats an absent property as "unchanged" and an explicit `null` as
+  "clear". The Java DTOs must serialize to that, not to the OpenAPI shape.
+- `SyncConflictsRecordRequest` carries `installationId` at the top level, like the upserts.
+- `LocomotiveApiResponse.weight` and the upsert's `weight` are prototype weight. JMRI's engine
+  `weight` is model weight. Do not map them to each other (model weight is a deferred field).
+
+**Current add-on** (about 2,000 lines, last real commit in 2024):
+
+| Area | State | Fate |
+|---|---|---|
+| `services/RailOpsApiService` | `ApiKey` header, no timeouts, generic GET/POST | Replace |
+| `services/RosterSyncService`, `models/**` | Old `cars/bulk` API, int IDs, `compareMode`, collections | Delete |
+| `config/Roster` | Int `collectionId`, unused `lastSyncTime` | Delete |
+| `config/ApiSettings`, `config/RailOpsXml` | URL and key in `<userfiles>/railops/railops.xml` | Keep the idea, move to profile, add fields |
+| `RailOpsSync`, `configurexml/RailOpsSyncXml` | Dead `testval` stub | Delete |
+| `swing/RailOpsSyncPanel` | Push-only, runs HTTP on the EDT | Rewrite |
+| `swing/RailOpsSettings*`, `ApiUrlWarning`, `OpenWebAppAction`, `RailOpsSyncAction`, `RailOpsSyncStartUpActionFactory` | Small, mostly reusable | Adapt |
+
+The working copy also has an uncommitted change to `ApiSettings` and `Roster` that comments out
+`AutoSave.stop()` in their `dispose()`. That call stopped Operations' own autosave whenever the
+add-on was disposed, so removing it is correct. Fold it into step 1 (delete the line instead of
+commenting it out).
+
+## Approach
+
+### Rewrite, not migrate
+
+Almost nothing in the sync path survives: the API, the IDs, the tenancy model and the direction
+have all changed. Keep the package, the `@ServiceProvider` registrations and the small Swing
+helpers, and write the rest fresh. Old settings migrate (URL and key only).
+
+### Layers
+
+```
+swing/      Preferences pane, Sync window, reconcile and conflict dialogs (EDT only)
+engine/     SyncService (background), Reconciler, Merger, PushQueue, LookupMapper
+jmri/       Adapters over CarManager / EngineManager / CarTypes / CarRoads / EngineModels
+api/        RailOpsClient (HTTP), DTOs, ApiException, ProblemDetails
+state/      SyncState store (per profile), SettingsStore
+fields/     Declarative field specs per kind (owner, JMRI getter/setter, API getter/setter)
+```
+
+`engine/` depends on interfaces for `api/` and `jmri/`, so the merge and reconcile logic is tested
+without HTTP or a JMRI profile.
+
+### Key design choices
+
+1. **One background thread.** `SyncService` owns a single-thread executor. Every sync run, timer
+   tick and "Sync now" goes through it, so runs never overlap. Writes to JMRI managers go through
+   `jmri.util.ThreadingUtil.runOnLayout` (verify this is right for operations managers in step 6);
+   UI updates through `runOnGUI`. Nothing touches HTTP on the EDT.
+2. **Per-profile state in one JSON file.** `<profile>/railops/sync-state.json` (from
+   `FileUtil.getProfilePath()`), written atomically (temp file, then rename). It holds the
+   installation ID, cursor, the local mirror of links, per-entity shadow values, the push queue
+   and unsent conflicts. Settings (URL, key, toggles) stay in `railops.xml` next to it. JSON over
+   SQLite: Jackson is already on JMRI's classpath and the data is small. Profiles never share
+   either file.
+3. **Declarative field specs.** Each synced field is one entry: name, owner (`RailOps`, `JMRI`,
+   `Negotiated`), how to read and write it in JMRI, how to read it from the API response, how to set
+   it on the upsert row, and a normalizer (trim; `Unknown` and blank become "absent"). The merger,
+   the fingerprint, the shadow store and the conflict log all iterate the specs, so adding a field is
+   one line. The mapping comes from the parent plan's tables, restricted to fields RailOps has today:
+
+   | Kind | Synced in Phase 1 |
+   |---|---|
+   | Car | road, number, type, length, color, built (year), comment (off by default) |
+   | Engine | road, number, model, length, hp (per JMRI model), comment (off by default) |
+   | Not synced, never cleared | owner, model weight, car flags, engine built, kernel, moves, value, rfid, division |
+
+4. **Three-way merge per field.** For each linked entity, compare JMRI's current value, RailOps'
+   current value and the shadow. One side changed: copy it across. Both changed to different
+   values: the owner wins, the loser goes to the conflict log. `Negotiated` (comment): never
+   auto-merge; hold the field and ask. A pure function, unit tested exhaustively.
+5. **Pull, then push, in every run.** Pull applies RailOps changes into JMRI and updates shadows.
+   Push sends anything still dirty on the JMRI side. Our own upserts come back through the feed; the
+   fetched values equal the shadow, so they are no-ops. The cursor advances only after the pulled
+   changes are applied and the state file is saved.
+6. **Identity.** `externalId` is the JMRI operations ID (`road + number`). Links are mirrored from
+   the server (`GET /api/sync/links`) and the server copy wins on startup, so a rebuilt profile with
+   the same installation ID recovers. A renumber seen live (property change on the rolling stock)
+   repoints the link with `POST /api/sync/links`, then sends the upsert by `id`. A renumber made
+   while the add-on was off looks like a delete plus a create; it goes to the reconcile screen, with
+   the fingerprint used to suggest the pairing. Never auto-applied.
+7. **Lookups map many-to-one, and unmapped values hold the row.** Fetch car types, locomotive
+   models, railroads and manufacturers on every run (manufacturers are global and not in the feed).
+   Map JMRI text to RailOps IDs through lookup links. A row whose type, model or road has no mapping
+   is held for the mapping screen; the rest of the batch goes. When RailOps assigns a lookup that has
+   no link, register its name in JMRI (`CarTypes`, `CarRoads`, `EngineModels`) and link it as
+   primary. When the JMRI value already maps to the RailOps lookup, leave it alone.
+8. **Deletes ask.** A RailOps tombstone lists the JMRI item as "deleted in RailOps" in the Sync
+   window, with "Delete in JMRI" or "Unlink" (default). A linked JMRI item that disappears is
+   unlinked and reported; RailOps is never told to delete. Missing with no tombstone (for example
+   after a `410`) is "unknown", never a delete.
+9. **First run is a reconcile, not a push.** Record `headSequence`, page the full roster from the
+   list endpoints, propose matches by natural key, show match/create/skip for user approval, write,
+   then replay the feed from the recorded sequence.
+
+### Rejected
+
+- **Patching the old services.** Every method targets removed endpoints.
+- **JMRI's JSON server.** Per `CLAUDE.md` and the parent plan.
+- **Auto-sync on first run.** Hundreds of duplicates on an existing roster.
+- **Storing the RailOps ID in an operations car field** (`rfid`, `value`). They are user fields.
+
+## Implementation steps
+
+Each step ends compiling (`mvn antrun:run -Danttarget=debug -DskipTests`) with its tests passing.
+Steps 1 to 4 can land without any user-visible sync.
+
+### 1. Clean out and lay the foundation
+
+1. Delete `RailOpsSync`, `configurexml/RailOpsSyncXml`, `config/Roster`, `services/RosterSyncService`
+   and everything under `models/`. Remove their references from `RailOpsXml` and the panels.
+2. Remove the `AutoSave` calls from `ApiSettings.dispose()` (replaces the pending commented-out
+   version).
+3. Move settings to `<profile>/railops/railops.xml`. On first load, if the old
+   `<userfiles>/railops/railops.xml` exists, copy the URL and key across and leave the old file.
+4. Add `state/SyncState` and its store: atomic write, schema version field, generate the
+   installation ID (GUID) on first load and never regenerate it.
+5. Move all user-facing strings to `RailOps.properties` as they are touched.
+6. Add the first tests under `java/test/jmri/jmrit/railops/`: settings migration, state round trip,
+   installation ID stability. Use JMRI's `JUnitUtil.setUp()` and a temporary profile.
+
+### 2. API client
+
+1. `api/RailOpsClient` on `java.net.http.HttpClient`: `X-Api-Key` header, connect timeout 10 s,
+   request timeout 30 s, `User-Agent: RailOps-Sync-JMRI/<Version>`. One shared `ObjectMapper`
+   (ignore unknown properties).
+2. DTOs for the sync schemas and the four lookup lists, written from `api-spec.json`. Upsert rows
+   serialize optional fields with three states: absent, null, value. Use a small `Patch<T>` holder
+   plus a Jackson serializer or `@JsonInclude(NON_ABSENT)` with a custom filter; test the JSON.
+3. Error mapping: parse `ProblemDetails`; 401 and 403 stop the service and show "key rejected" in
+   the preferences pane, with no retries; 409 retries the batch once; 410 triggers a full
+   reconcile; network errors and 5xx back off exponentially with jitter (cap about 15 min).
+4. Paging helper for `X-Pagination-*` headers (links, conflicts, list endpoints).
+5. Tests against the JDK's `com.sun.net.httpserver.HttpServer` with canned responses captured from
+   the Aspire stack.
+
+### 3. Settings pane and Test Connection
+
+1. Register a `PreferencesPanel` ("RailOps Sync") in place of the separate settings frame: API key
+   (masked), base URL under an "Advanced" section (keep `ApiUrlWarning`), comment sync toggle (off),
+   sync interval, and a Test Connection button.
+2. Test Connection calls the handshake with `protocolVersion=1` and shows `accountName`, or the
+   incompatibility or auth error. Runs off the EDT.
+   Local dev uses the Aspire stack's plain HTTP endpoint, `http://localhost:5000/`, which answers
+   without redirecting to HTTPS (checked 2026-11-12). Java does not trust the .NET dev certificate
+   on `https://localhost:5001`, so the client does no special trust-store handling.
+3. Drop `RailOpsSettingsFrame` and `RailOpsSettingsAction` once the pane works, or keep the action
+   as a shortcut that opens the preferences window at this pane.
+
+### 4. JMRI adapters and field specs
+
+1. `jmri/` adapters that read and write operations cars and engines, and register values in
+   `CarTypes`, `CarRoads`, `CarColors`, `CarLengths` and `EngineModels`. Read through the managers,
+   write on the layout thread.
+2. `fields/CarFields` and `fields/EngineFields` per the table in "Approach". Confirm in a scratch
+   profile: length units (scale feet, integer), what `built` holds (year string, sometimes `MM-YY`),
+   and engine hp living on the model. Record the findings in the spec comments.
+3. Fingerprint: SHA-256 over the normalized synced JMRI values, hex.
+4. Tests with `JUnitUtil.initOperations…` style setup (find the current helper names in
+   `java/test/jmri/jmrit/operations/`): read and write each field, `Unknown` maps to absent, JMRI-only
+   fields are untouched after a write.
+
+### 5. Lookup mapping
+
+1. `engine/LookupMapper`: load RailOps lookups and lookup links, build JMRI text to RailOps ID maps
+   per kind, propose matches by normalized name (case, spaces and punctuation ignored).
+2. Mapping dialog: one tab each for car types, models and roads. Per JMRI value: matched lookup,
+   proposed match, or "create in RailOps". Creating calls `POST /api/car-types`,
+   `/api/locomotive-models` or `/api/railroads` (check each create request's required fields in the
+   spec; railroads need more than a mark), then links it. Save links in one `POST /api/sync/links`.
+3. Primary handling as in the backend plan's "Lookup mapping": first link is primary, pushing does
+   not collapse values, RailOps assignments write the primary value.
+4. Tests: normalization, proposal, the "leave a mapped value alone" rule.
+
+### 6. First-run reconcile
+
+1. `engine/Reconciler`: handshake (stop if not compatible), record `headSequence`, page cars and
+   locomotives from the list endpoints, load links.
+2. Classify every JMRI item and every RailOps item: linked, natural-key match, JMRI-only, RailOps-only,
+   held (unmapped lookup).
+3. Reconcile dialog: a table per kind with match/create/skip per row and "apply to all" for each
+   group. For matched pairs that differ, show the fields and which side will win under the owner
+   rules.
+4. Apply: upsert approved JMRI-side rows in batches of 200 (`matchNaturalKey: true` for approved
+   matches, `externalId` always, fingerprint included), create approved RailOps-only items in JMRI,
+   seed shadows from the returned `item`, save state, then replay the feed from the recorded
+   sequence.
+5. Run cars first, end to end, then locomotives. Progress bar with counts and a Cancel that stops
+   between batches.
+
+### 7. Incremental sync engine
+
+1. Pull: page `GET /api/sync/changes` from the cursor until `hasMore` is false. Group IDs by type;
+   fetch roster rows in batches of 500; reload lookups if any lookup changed. Merge each row with
+   `Merger`, apply to JMRI, update shadows. Handle tombstones per "Deletes ask".
+2. Push: compute dirty JMRI items (current values against shadows), queue them with their shadows,
+   upsert in batches of 200. Per-row `Failed` stays in the queue with its error code shown in the
+   Sync window; `Sync.RowLinkedItemDeleted` becomes a delete prompt; `Sync.RowRoadNumberInUse` on a
+   swap goes through a temporary number.
+3. Conflicts: write each owner-resolved conflict locally, then `POST /api/sync/conflicts` with
+   client-generated IDs; retries are safe. Negotiated fields wait for the user and are sent when
+   resolved.
+4. Save state after each phase of a run; a crash mid-run resumes from the queue and the last saved
+   cursor.
+5. Tests: `Merger` truth table, echo suppression, cursor only advancing after apply, retry of a
+   dropped upsert response yielding `Unchanged`, 410 falling back to reconcile.
+
+### 8. Live change tracking
+
+1. Listen to `CarManager` and `EngineManager` for adds and removes, and to each rolling stock for
+   property changes. Find the property names that fire on road, number and type changes in
+   `RollingStock` rather than assuming them.
+2. On a road or number change: record old and new IDs in state, repoint the link, mark dirty.
+3. Debounce JMRI changes (about 30 s) and schedule a run.
+4. On a linked item removed: unlink and report.
+5. Detect offline renumbers on startup (link whose `externalId` is gone plus an unlinked item with
+   the same fingerprint) and send them to the reconcile screen.
+
+### 9. Background service and Sync window
+
+1. Start `SyncService` from the existing `StartupActionFactory` registration (or a
+   `PreferencesManager` if that turns out to load earlier), only when a key is set and the first
+   reconcile is done.
+2. Schedule: every 15 min by default, on debounced JMRI changes, and on "Sync now". Pause when the
+   key is rejected or the protocol is incompatible.
+3. Rewrite `RailOpsSyncPanel` as the Sync window: status line (last sync, account, next run), Sync
+   now, pending items (held rows, delete prompts, failed rows, negotiated fields), recent conflicts,
+   and buttons for the mapping and reconcile dialogs. Keep "Open RailOps" from `OpenWebAppAction`.
+4. Stop the executor cleanly on JMRI shutdown (`ShutDownManager` task) after the current batch.
+
+### 10. Packaging and release
+
+1. Build a separate add-on JAR containing only `jmri/jmrit/railops/**`, its properties files and
+   the generated `META-INF/services` entries for its `@ServiceProvider` classes, compiled against
+   the matching `jmri.jar`. The build script lives in a new top-level `railops-addon/` folder with
+   its own Ant or Maven file, so upstream merges stay clean.
+2. Declare JMRI 5.7.1 as the minimum (settings `lib/` folder), and test against the oldest and
+   newest supported releases.
+3. Bump `version.*` in `RailOps.properties`; show the version in the preferences pane and the
+   `User-Agent`.
+4. Write user-facing install and first-sync docs (where they live is a decision for later).
+
+### 11. DecoderPro roster (follow-on within Phase 1)
+
+The parent plan wants locomotives synced to both the DecoderPro roster and operations engines, with
+the add-on owning their correspondence by road and number. Do this after steps 1 to 10 work for
+operations engines: match `RosterEntry` by road and number, stash the RailOps ID in
+`attributepairs` under `railops.id`, sync `roadName`, `roadNumber`, `model`, `mfg` and `comment`,
+and define the winner when the roster entry and the engine disagree.
+
+## Verification
+
+Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch JMRI profile:
+
+1. Test Connection shows the account name; a bad key shows "key rejected"; a forced
+   `protocolVersion` mismatch shows incompatible and stops sync.
+2. First run on a 50-car, 10-engine profile with an existing overlapping RailOps roster: matches
+   are proposed, no writes happen before approval, and after approval there are no duplicates on
+   either side.
+3. Unmapped car type: that car is held, the rest sync; mapping it releases the car on the next run.
+4. Edit a car's color in RailOps: it appears in JMRI within one run. Edit its length in JMRI: it
+   appears in RailOps. Edit the type on both sides: RailOps wins and a conflict shows in the Sync
+   window and in `GET /api/sync/conflicts`.
+5. Renumber a car in JMRI while running: the RailOps car keeps its ID and the link is repointed.
+   Renumber one with JMRI closed: it shows in the reconcile screen, paired by fingerprint.
+6. Delete in RailOps: JMRI asks, and "Unlink" keeps the JMRI car. Delete in JMRI: RailOps still has
+   the car and the link is gone.
+7. Kill the network mid-push, restore it: no duplicates, retried rows come back `Unchanged`.
+8. Owner, weight and car flags in JMRI are unchanged after every scenario above.
+9. The UI stays responsive throughout; JMRI shuts down cleanly during a sync.
+10. Two profiles with different keys sync independently and have different installation IDs.
+11. The add-on JAR alone, dropped into a stock JMRI 5.7.1 install's settings `lib/`, registers its
+    menu, pane and startup action.
+
+## Risks / open questions
+
+- **Packaging location (decided 2026-11-12).** A new top-level `railops-addon/` folder holds the
+  add-on JAR build. It sits outside the package but touches no upstream files.
+- **Engine hp lives on the JMRI model.** Two RailOps locomotives of the same model with different
+  hp cannot both be represented in JMRI. Proposal: JMRI model hp takes the value from the most
+  recently synced locomotive and the others log a conflict. Confirm.
+- **Car `built` format.** JMRI allows free text; RailOps `buildDate` is a string with its own
+  rules. Unparseable JMRI values should be held, not sent. Verify the RailOps format in the spec.
+- **API key at rest.** The key sits in plain text in `railops.xml`, as it does today. Acceptable for
+  a hobby desktop app, but note it in the user docs.
+- **JMRI threading for operations writes.** Confirm `runOnLayout` versus `runOnGUI` for
+  `CarManager` writes; operations frames listen to these managers on the EDT.
+- **Rolling stock property names** for renumber detection are unverified (step 8.1).
+- **Backend gaps to raise, not work around:** none known yet. Anything found during steps 2 to 7
+  goes in a note to `services-v2`, per `CLAUDE.md`.
+
+## Out of scope
+
+- JMRI-only roster fields (owner, model weight, car flags, engine built). Blocked on the backend
+  follow-up; the add-on only promises not to clear them.
+- `Idempotency-Key` (backend follow-up; Phase 1 upserts are idempotent without it).
+- Decoder data (Phase 2), locations and tracks (Phase 3), trains (Phase 4).
+- A web UI for conflicts.
+- Faster polling while a RailOps operating session is active (needs a server signal that does not
+  exist yet).
