@@ -122,6 +122,8 @@ public class RailOpsXmlTest {
         assertTrue(userFilesDir.mkdirs());
         profile = new NullProfile(profileDir);
         JUnitUtil.resetProfileManager(profile);
+        // setUserFilesPath notifies any Roster left listening by earlier tests
+        JUnitUtil.initRosterConfigManager();
     }
 
     @AfterEach
