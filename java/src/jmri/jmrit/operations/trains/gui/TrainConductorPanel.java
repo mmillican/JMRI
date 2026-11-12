@@ -5,9 +5,6 @@ import java.awt.GridBagLayout;
 
 import javax.swing.*;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import jmri.jmrit.operations.CommonConductorYardmasterPanel;
 import jmri.jmrit.operations.rollingstock.RollingStock;
 import jmri.jmrit.operations.rollingstock.cars.Car;
@@ -17,10 +14,13 @@ import jmri.jmrit.operations.trains.Train;
 import jmri.jmrit.operations.trains.TrainManager;
 import jmri.jmrit.operations.trains.trainbuilder.TrainCommon;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Conductor Panel. Shows work for a train one location at a time.
  *
- * @author Dan Boudreau Copyright (C) 2011, 2013
+ * @author Dan Boudreau Copyright (C) 2011, 2013, 2026
  * 
  */
 public class TrainConductorPanel extends CommonConductorYardmasterPanel {
@@ -29,6 +29,8 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
     JLabel textTrainName = new JLabel();
     JLabel textTrainDepartureTime = new JLabel();
     JLabel textNextLocationName = new JLabel();
+    
+    JTextPane textCommentTerminationPane = new JTextPane();
 
     // panels
     JPanel pTrainDepartureTime = new JPanel();
@@ -45,11 +47,11 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
 
         _train = train;
 
-        // row 2
+        // row 1
         JPanel pRow2 = new JPanel();
         pRow2.setLayout(new BoxLayout(pRow2, BoxLayout.X_AXIS));
 
-        // row 2a (train name)
+        // row 1a (train name)
         JPanel pTrainName = new JPanel();
         pTrainName.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("Train")));
         pTrainName.add(textTrainName);
@@ -58,14 +60,15 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
         pRow2.add(pTrainDescription);
         pRow2.add(pRailRoadName);
 
+        // row 2a
         JPanel pLocation = new JPanel();
         pLocation.setLayout(new BoxLayout(pLocation, BoxLayout.X_AXIS));
 
-        // row 10b (train departure time)
+        // row 2b (train departure time)
         pTrainDepartureTime.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("DepartTime")));
         pTrainDepartureTime.add(textTrainDepartureTime);
 
-        // row 10c (next location name)
+        // row 2c (next location name)
         JPanel pNextLocationName = new JPanel();
         pNextLocationName.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("NextLocation")));
         pNextLocationName.add(textNextLocationName);
@@ -73,6 +76,12 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
         pLocation.add(pLocationName); // location name
         pLocation.add(pTrainDepartureTime);
         pLocation.add(pNextLocationName);
+        
+        // Termination comment
+        textCommentTerminationPane.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("CommentTerminaton")));
+        textCommentTerminationPane.setBackground(null);
+        textCommentTerminationPane.setEditable(false);
+        textCommentTerminationPane.setMaximumSize(new Dimension(2000, 200));
 
         // row 14
         JPanel pRow14 = new JPanel();
@@ -100,6 +109,7 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
         add(pWorkPanes);
         add(movePane);
         add(pStatus);
+        add(textCommentTerminationPane);
         add(pRow14);
 
         // setup buttons
@@ -110,12 +120,19 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
             loadTrainComment();
             loadRouteComment();
             loadRailroadName();
+            loadTrainTerminationComment();
             // listen for train changes
             _train.addPropertyChangeListener(this);
         }
         trainManager.addPropertyChangeListener(this);
         
         update();
+    }
+    
+    private void loadTrainTerminationComment() {
+        textCommentTerminationPane.setVisible(false);
+        textCommentTerminationPane.setText(_train.getCommentTerminationCurrent());
+        textCommentTerminationPane.setForeground(_train.getCommentTerminationColor());
     }
 
     @Override
@@ -143,6 +160,7 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
             initialize();
             if (_train != null && _train.getRoute() != null) {
                 textTrainName.setText(_train.getIconName());
+                loadTrainComment();
                 RouteLocation rl = _train.getCurrentRouteLocation();
                 if (rl != null) {
                     loadRouteLocationComment(rl);
@@ -161,7 +179,9 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
                     
                     updateTrackComments(rl, IS_MANIFEST);
                     
-                    textTrainStatusPane.setText(TrainCommon.getTrainMessage(_train, rl));
+                    String trainMessage = TrainCommon.getTrainMessage(_train, rl);
+                    textTrainStatusPane.setText(TrainCommon.getOnlyText(trainMessage));
+                    textTrainStatusPane.setForeground(TrainCommon.getTextColor(trainMessage));
                             
                     // check for locos
                     updateLocoPanes(rl);
@@ -171,9 +191,11 @@ public class TrainConductorPanel extends CommonConductorYardmasterPanel {
                 }
 
                 textStatus.setText(getStatus(rl, IS_MANIFEST));
+                textStatus.setForeground(getStatusColor());
 
                 // adjust move button text
                 if (rl == _train.getTrainTerminatesRouteLocation()) {
+                    textCommentTerminationPane.setVisible(!textCommentTerminationPane.getText().isBlank());
                     moveButton.setText(Bundle.getMessage("Terminate"));
                 } else {
                     moveButton.setText(Bundle.getMessage("Move"));

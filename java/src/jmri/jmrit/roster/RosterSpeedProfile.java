@@ -45,6 +45,23 @@ public class RosterSpeedProfile {
         _re = re;
     }
 
+    RosterSpeedProfile(RosterEntry re, RosterSpeedProfile pProfile) {
+        this(re);
+        if (pProfile == null) {
+            return;
+        }
+        overRunTimeReverse = pProfile.overRunTimeReverse;
+        overRunTimeForward = pProfile.overRunTimeForward;
+        _hasForwardSpeeds = pProfile._hasForwardSpeeds;
+        _hasReverseSpeeds = pProfile._hasReverseSpeeds;
+        pProfile.speeds.keySet().stream().forEachOrdered( i -> {
+            SpeedStep ss = new SpeedStep();
+            ss.setForwardSpeed(pProfile.speeds.get(i).getForwardSpeed());
+            ss.setReverseSpeed(pProfile.speeds.get(i).getReverseSpeed());
+            speeds.put(i, ss);
+        });
+    }
+
     /**
      * Get the RosterEntry associated with the profile.
      * @return the RosterEntry.
@@ -188,21 +205,51 @@ public class RosterSpeedProfile {
      * @return a string with scale speed and units
      */
     public static String convertMMSToScaleSpeedWithUnits(float mms) {
+        return convertMMSToScaleSpeedWithUnits(mms, false);
+    }
+
+    /**
+     * Returns the scale speed format as I18N string with the units added given
+     * MilliMetres per Second.
+     * If the warrant preference is a percentage of
+     * normal or throttle will use meters per second.
+     * The Fast Clock Ratio is not used in the calculation.
+     *
+     * @param mms MilliMetres per second
+     * @param useShortUnits true for mph etc
+     * @return a string with scale speed and units
+     */
+    public static String convertMMSToScaleSpeedWithUnits(float mms, boolean useShortUnits) {
         int interp = InstanceManager.getDefault(SignalSpeedMap.class).getInterpretation();
         float scale = InstanceManager.getDefault(SignalSpeedMap.class).getLayoutScale();
         String formattedWithUnits;
         switch (interp) {
             case SignalSpeedMap.SPEED_MPH:
-                String unitsMph = Bundle.getMessage("mph");
+                String unitsMph;
+                if (useShortUnits) {
+                    unitsMph = Bundle.getMessage("shortmph");
+                } else {
+                    unitsMph = Bundle.getMessage("mph");
+                }
                 formattedWithUnits = String.format(Locale.getDefault(), "%.2f %s", mms * scale * MMS_TO_MPH, unitsMph);
                 break;
             case SignalSpeedMap.SPEED_KMPH:
-                String unitsKph = Bundle.getMessage("kph");
+                String unitsKph;
+                if (useShortUnits) {
+                    unitsKph = Bundle.getMessage("shortkph");
+                } else {
+                    unitsKph = Bundle.getMessage("kph");
+                }
                 formattedWithUnits = String.format(Locale.getDefault(), "%.2f %s", mms * scale * MMS_TO_KPH, unitsKph);
                 break;
             case SignalSpeedMap.PERCENT_THROTTLE:
             case SignalSpeedMap.PERCENT_NORMAL:
-                String unitsMms = Bundle.getMessage("mmps");
+                String unitsMms;
+                if (useShortUnits) {
+                    unitsMms = Bundle.getMessage("shortmmps");
+                } else {
+                    unitsMms = Bundle.getMessage("mmps");
+                }
                 formattedWithUnits = String.format(Locale.getDefault(), "%.2f %s", mms, unitsMms);
                 break;
             default:
@@ -603,13 +650,30 @@ public class RosterSpeedProfile {
 
     /**
      * Plan and execute an approach to the minimum reliable operating speed over
+     * the given distance, then hold that speed. Stopping, for example when a
+     * stopping sensor goes active, is for the caller.
+     *
+     * @param t           The DccThrottle to drive
+     * @param distanceMm  Distance in mm ({@code >=} 0)
+     * @param speedFactor If {@code >} 0, throttle commands are divided by this
+     *                    factor before enqueuing.
+     */
+    public void planApproachToMinOverDistance(DccThrottle t, float distanceMm, float speedFactor) {
+        planDistanceSchedule(t, distanceMm, /* toMinOnly */ true, speedFactor);
+    }
+
+    /**
+     * Plan and execute an approach to the minimum reliable operating speed over
      * the given distance, then stop when the supplied sensor transitions to
      * ACTIVE.
-     * 
+     *
      * @param t          The DccThrottle to drive
      * @param distanceMm Distance in mm ({@code >=} 0)
      * @param stopSensor The sensor on which to stop (must not be null)
+     * @deprecated since 5.17.5; use {@link #planApproachToMinOverDistance(DccThrottle, float, float)}
+     *             and stop the train when the sensor goes active
      */
+    @Deprecated(since = "5.17.5", forRemoval = true)
     public void planApproachToMinOverDistanceThenStopBySensor(
             DccThrottle t, float distanceMm, jmri.Sensor stopSensor) {
         planApproachToMinOverDistanceThenStopBySensor(t, distanceMm, stopSensor, /*
@@ -627,9 +691,13 @@ public class RosterSpeedProfile {
      * @param stopSensor  The sensor on which to stop (must not be null)
      * @param speedFactor If {@code >} 0, throttle commands are divided by this
      *                    factor before enqueuing.
+     * @deprecated since 5.17.5; use {@link #planApproachToMinOverDistance(DccThrottle, float, float)}
+     *             and stop the train when the sensor goes active
      */
+    @Deprecated(since = "5.17.5", forRemoval = true)
     public void planApproachToMinOverDistanceThenStopBySensor(
             DccThrottle t, float distanceMm, jmri.Sensor stopSensor, float speedFactor) {
+        jmri.util.LoggingUtil.deprecationWarning(log, "planApproachToMinOverDistanceThenStopBySensor");
         if (stopSensor == null) {
             log.warn("planApproachToMin... called with null stopSensor; forcing immediate stop.");
             if (t != null)
@@ -1065,9 +1133,11 @@ public class RosterSpeedProfile {
     /**
      * Set min/max throttle limits, optionally enforcing a scale km/h cap. If
      * maxSpeedScaleKmh == 0.0f, the percent maxOperatingSpeed takes precedence
-     * (no effect). If maxSpeedScaleKmh {@code >} 0.0f, we convert the km/h cap
-     * to an equivalent throttle% using the roster profile and the layout scale
-     * ratio, then take the minimum of that and the percent cap.
+     * (no effect). If maxSpeedScaleKmh {@code >} 0.0f and the direction has
+     * profile data, we convert the km/h cap to an equivalent throttle% using
+     * the roster profile and the layout scale ratio; the scale cap then
+     * replaces the percent cap. The percent cap applies only when
+     * maxSpeedScaleKmh == 0.0f or the direction has no profile.
      *
      * @param minReliableOperatingSpeed lowest throttle % the loco reliably
      *                                  moves (0..1)
@@ -1095,7 +1165,7 @@ public class RosterSpeedProfile {
 
             float thrCapPct = getThrottleSetting(targetMms, isForward);
             if (thrCapPct > 0.0f) {
-                maxPct = Math.min(maxOperatingSpeed, thrCapPct);
+                maxPct = thrCapPct;
             }
         }
 
@@ -1109,6 +1179,15 @@ public class RosterSpeedProfile {
                     this.maxOperatingSpeed, this.minReliableOperatingSpeed);
             this.maxOperatingSpeed = this.minReliableOperatingSpeed;
         }
+    }
+
+    /**
+     * Get the maximum operating speed as a percentage of throttle (0..1).
+     *
+     * @return maximum throttle percentage.
+     */
+    public float getMaxOperatingSpeed() {
+        return maxOperatingSpeed;
     }
 
     /**

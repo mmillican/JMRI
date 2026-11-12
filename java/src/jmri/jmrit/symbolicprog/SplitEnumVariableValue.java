@@ -64,7 +64,6 @@ public class SplitEnumVariableValue extends VariableValue
 
     private static final int RETRY_COUNT = 2;
 
-    int atest = 1;
     private final List<JTree> trees = new ArrayList<>();
 
     private final List<ComboCheckBox> comboCBs = new ArrayList<>();
@@ -150,9 +149,22 @@ public class SplitEnumVariableValue extends VariableValue
 
         // have to do when list is complete
         for (int i = 0; i < cvCount; i++) {
-            cvList.get(i).thisCV.addPropertyChangeListener(this);
-            cvList.get(i).thisCV.setState(ValueState.FROMFILE);
+            var thisCV = cvList.get(i).thisCV;
+
+            // only add property listener once
+            boolean alreadyDone = false;
+            for (int j = 0; j < i; j++) {
+                if (thisCV.equals(cvList.get(j).thisCV) ) {
+                    alreadyDone = true;
+                    break;
+                }
+            }
+            if (! alreadyDone) {
+                thisCV.addPropertyChangeListener(this);
+            }
+            thisCV.setState(ValueState.FROMFILE);
         }
+
         treeNodes.addLast(new DefaultMutableTreeNode(""));
     }
 
@@ -256,7 +268,9 @@ public class SplitEnumVariableValue extends VariableValue
         }
         cv1.addPropertyChangeListener(this);
         cv1.setState(ValueState.FROMFILE);
-        cv2.addPropertyChangeListener(this);
+        if (! cv1.equals(cv2)) {  // only add listener once
+            cv2.addPropertyChangeListener(this);
+        }
         cv2.setState(ValueState.FROMFILE);
     }
 
@@ -845,8 +859,6 @@ public class SplitEnumVariableValue extends VariableValue
         // if we got to here, we need to add a new reserved value entry
         addReservedEntry(value);
     }
-
-    java.util.List<Component> reps = new java.util.ArrayList<>();
 
     public int retry = 0; // counts retrys of a single CV
 

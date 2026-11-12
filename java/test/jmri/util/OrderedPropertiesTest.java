@@ -9,8 +9,9 @@ import org.junit.jupiter.api.*;
 public class OrderedPropertiesTest {
 
     @Test
+    @SuppressWarnings({"deprecation","removal"})
     public void testCTor() {
-        OrderedProperties t = new OrderedProperties();
+        var t = new OrderedProperties();
         Assertions.assertNotNull( t, "exists");
     }
 

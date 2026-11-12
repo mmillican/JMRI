@@ -26,7 +26,7 @@ public class ExpressionSignalMast extends AbstractDigitalExpression
 
     private final LogixNG_SelectNamedBean<SignalMast> _selectNamedBean =
             new LogixNG_SelectNamedBean<>(
-                    this, SignalMast.class, InstanceManager.getDefault(SignalMastManager.class), this);
+                    this, SignalMast.class, InstanceManager.getDefault(SignalMastManager.class));
 
     private NamedBeanAddressing _queryAddressing = NamedBeanAddressing.Direct;
     private QueryType _queryType = QueryType.Aspect;
@@ -44,7 +44,7 @@ public class ExpressionSignalMast extends AbstractDigitalExpression
 
     private final LogixNG_SelectNamedBean<SignalMast> _selectExampleNamedBean =
             new LogixNG_SelectNamedBean<>(
-                    this, SignalMast.class, InstanceManager.getDefault(SignalMastManager.class), this);
+                    this, SignalMast.class, InstanceManager.getDefault(SignalMastManager.class));
 
 
     public ExpressionSignalMast(String sys, String user)
@@ -309,7 +309,7 @@ public class ExpressionSignalMast extends AbstractDigitalExpression
                 result = ! signalMast.isPermissiveSmlDisabled();
                 break;
             default:
-                throw new RuntimeException("Unknown enum: "+_queryType.name());
+                throw new JmriUncheckedException("Unknown enum: "+_queryType.name());
         }
 
         return result;
@@ -425,9 +425,8 @@ public class ExpressionSignalMast extends AbstractDigitalExpression
                     break;
 
                 default:
-                    throw new RuntimeException("Unknown enum: "+_queryType.name());
+                    throw new JmriUncheckedException("Unknown enum: "+_queryType.name());
             }
-            _selectNamedBean.registerListeners();
             _listenersAreRegistered = true;
         }
     }
@@ -460,9 +459,8 @@ public class ExpressionSignalMast extends AbstractDigitalExpression
                     break;
 
                 default:
-                    throw new RuntimeException("Unknown enum: "+_queryType.name());
+                    throw new JmriUncheckedException("Unknown enum: "+_queryType.name());
             }
-            _selectNamedBean.unregisterListeners();
             _listenersAreRegistered = false;
         }
     }

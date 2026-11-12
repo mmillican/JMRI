@@ -11,16 +11,14 @@ import java.awt.Graphics;
 import java.awt.Rectangle;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.InputEvent;
 import java.awt.event.ItemEvent;
 import java.awt.event.ItemListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowAdapter;
 import java.lang.reflect.InvocationTargetException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
+import java.util.*;
 
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
@@ -38,6 +36,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 
 import jmri.*;
 import jmri.configurexml.ConfigXmlManager;
@@ -45,6 +44,7 @@ import jmri.configurexml.XmlAdapter;
 import jmri.jmrit.catalog.ImageIndexEditor;
 import jmri.jmrit.display.*;
 import jmri.util.JmriJFrame;
+import jmri.util.SystemType;
 import jmri.util.gui.GuiLafPreferencesManager;
 import jmri.util.swing.JmriColorChooser;
 import jmri.util.swing.JmriJOptionPane;
@@ -151,6 +151,7 @@ public class PanelEditor extends Editor implements ItemListener {
         setShowHidden(true);
         super.setTargetPanel(null, makeFrame(name));
         super.setTargetPanelSize(400, 300);
+        setInputFocusTraversal();
         super.setDefaultToolTip(new ToolTip(null, 0, 0, new Font("SansSerif", Font.PLAIN, 12),
                 Color.black, new Color(215, 225, 255), Color.black, null));
         // set scrollbar initial state
@@ -162,7 +163,11 @@ public class PanelEditor extends Editor implements ItemListener {
         JMenu fileMenu = new JMenu(Bundle.getMessage("MenuFile"));
         menuBar.add(fileMenu);
         fileMenu.add(new jmri.jmrit.display.NewPanelAction(Bundle.getMessage("MenuItemNew")));
-        fileMenu.add(new jmri.configurexml.StoreXmlUserAction(Bundle.getMessage("FileMenuItemStore")));
+        JMenuItem storeAllItem = new JMenuItem(
+                new jmri.configurexml.StoreXmlUserAction(Bundle.getMessage("FileMenuItemStore")));
+        storeAllItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S,
+                SystemType.isMacOSX() ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK));
+        fileMenu.add(storeAllItem);
         JMenuItem storeIndexItem = new JMenuItem(Bundle.getMessage("MIStoreImageIndex"));
         fileMenu.add(storeIndexItem);
         storeIndexItem.addActionListener(event -> InstanceManager.getDefault(CatalogTreeManager.class).storeImageIndex());
@@ -187,6 +192,12 @@ public class PanelEditor extends Editor implements ItemListener {
                 dispose();
             }
         });
+        fileMenu.addSeparator();
+        JMenuItem closeEditorItem = new JMenuItem(Bundle.getMessage("CloseEditor"));
+        closeEditorItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E,
+                SystemType.isMacOSX() ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK));
+        closeEditorItem.addActionListener(event -> setVisible(false));
+        fileMenu.add(closeEditorItem);
 
         setJMenuBar(menuBar);
         addHelpMenu("package.jmri.jmrit.display.PanelEditor", true);
@@ -284,6 +295,13 @@ public class PanelEditor extends Editor implements ItemListener {
         _addIconBox.addItem(new ComboBoxItem(AUDIO));
         _addIconBox.addItem(new ComboBoxItem(LOGIXNG));
         _addIconBox.addItem(new ComboBoxItem(ICON));
+
+        for (var positionableFactory : ServiceLoader.load(PositionableFactory.class)) {
+            _addIconBox.addItem(new ComboBoxItem(
+                    positionableFactory.getIdentifier(),
+                    positionableFactory.getDescription()));
+        }
+
         _addIconBox.setSelectedIndex(-1);
         _addIconBox.addItemListener(this);  // must be AFTER no selection is set
         JPanel p1 = new JPanel();
@@ -416,17 +434,10 @@ public class PanelEditor extends Editor implements ItemListener {
     static class ComboBoxItem {
 
         private final String name;
+        private final String description;
 
         protected ComboBoxItem(String n) {
             name = n;
-        }
-
-        protected String getName() {
-            return name;
-        }
-
-        @Override
-        public String toString() {
             // I18N split Bundle name
             // use NamedBeanBundle property for basic beans like "Turnout" I18N
             String bundleName;
@@ -451,7 +462,21 @@ public class PanelEditor extends Editor implements ItemListener {
             } else {
                 bundleName = name;
             }
-            return Bundle.getMessage(bundleName); // use NamedBeanBundle property for basic beans like "Turnout" I18N
+            description = Bundle.getMessage(bundleName); // use NamedBeanBundle property for basic beans like "Turnout" I18N
+        }
+
+        protected ComboBoxItem(String n, String descr) {
+            name = n;
+            description = descr;
+        }
+
+        protected String getName() {
+            return name;
+        }
+
+        @Override
+        public String toString() {
+            return description;
         }
     }
 
@@ -473,7 +498,17 @@ public class PanelEditor extends Editor implements ItemListener {
                 } else if (name.equals(RPSREPORTER)) {
                     addRpsReporter();
                 } else {
-                    log.error("Unable to open Icon Editor \"{}\"", item.getName());
+                    PositionableFactory positionableFactory = null;
+                    for (var pf : ServiceLoader.load(PositionableFactory.class)) {
+                        if (name.equals(pf.getIdentifier())) {
+                            positionableFactory = pf;
+                        }
+                    }
+                    if (positionableFactory != null) {
+                        positionableFactory.addPositionable(this, null);
+                    } else {
+                        log.error("Unable to open Icon Editor \"{}\"", item.getName());
+                    }
                 }
             }
             _addIconBox.setSelectedIndex(-1);
@@ -508,12 +543,15 @@ public class PanelEditor extends Editor implements ItemListener {
         JMenuBar menuBar = new JMenuBar();
         JMenu editMenu = new JMenu(Bundle.getMessage("MenuEdit"));
         menuBar.add(editMenu);
-        editMenu.add(new AbstractAction(Bundle.getMessage("OpenEditor")) {
+        JMenuItem openEditor = new JMenuItem(new AbstractAction(Bundle.getMessage("OpenEditor")) {
             @Override
             public void actionPerformed(ActionEvent e) {
                 setVisible(true);
             }
         });
+        openEditor.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E,
+                SystemType.isMacOSX() ? InputEvent.META_DOWN_MASK : InputEvent.CTRL_DOWN_MASK));
+        editMenu.add(openEditor);
         editMenu.addSeparator();
         editMenu.add(new AbstractAction(Bundle.getMessage("DeletePanel")) {
             @Override
@@ -601,7 +639,7 @@ public class PanelEditor extends Editor implements ItemListener {
      * Set an object's location when it is created.
      */
     @Override
-    protected void setNextLocation(Positionable obj) {
+    public void setNextLocation(Positionable obj) {
         int x = Integer.parseInt(nextX.getText());
         int y = Integer.parseInt(nextY.getText());
         obj.setLocation(x, y);
@@ -962,7 +1000,7 @@ public class PanelEditor extends Editor implements ItemListener {
         } else {
             _currentSelection = null;
             if (event.isPopupTrigger()) {
-                if (_multiItemCopyGroup == null) {
+                if (_multiItemCopyGroup != null) {
                     pasteItemPopUp(event);
                 } else {
                     backgroundPopUp(event);
@@ -1081,23 +1119,41 @@ public class PanelEditor extends Editor implements ItemListener {
         addItemPopUp(new ComboBoxItem(LOGIXNG), _add);
         addItemPopUp(new ComboBoxItem(ICON), _add);
         addItemPopUp(new ComboBoxItem("Text"), _add);
+
+        for (var positionableFactory : ServiceLoader.load(PositionableFactory.class)) {
+            addItemPopUp(new ComboBoxItem(
+                    positionableFactory.getIdentifier(),
+                    positionableFactory.getDescription()),
+                    _add,
+                    (ActionEvent e) -> {
+                        addItemViaMouseClick = true;
+                        positionableFactory.addPositionable(this, null);
+                    });
+        }
+
         popup.add(_add);
     }
 
-    protected void addItemPopUp(final ComboBoxItem item, JMenu menu) {
+    void addItemPopUp(final ComboBoxItem item, JMenu menu) {
+        addItemPopUp(item, menu, null);
+    }
 
-        ActionListener a = new ActionListener() {
-            //final String desiredName = name;
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                addItemViaMouseClick = true;
-                getIconFrame(item.getName());
-            }
+    void addItemPopUp(final ComboBoxItem item, JMenu menu, ActionListener a) {
 
-            ActionListener init(ComboBoxItem i) {
-                return this;
-            }
-        }.init(item);
+        if (a == null) {
+            a = new ActionListener() {
+                //final String desiredName = name;
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    addItemViaMouseClick = true;
+                    getIconFrame(item.getName());
+                }
+
+                ActionListener init(ComboBoxItem i) {
+                    return this;
+                }
+            }.init(item);
+        }
         JMenuItem addto = new JMenuItem(item.toString());
         addto.addActionListener(a);
         menu.add(addto);
@@ -1107,7 +1163,15 @@ public class PanelEditor extends Editor implements ItemListener {
 
     @Override
     public void putItem(Positionable l) throws Positionable.DuplicateIdException {
-        super.putItem(l);
+        putItem(l, false);
+    }
+
+    @Override
+    public void putItem(Positionable l, boolean factoryPositionable)
+            throws Positionable.DuplicateIdException {
+
+        super.putItem(l, factoryPositionable);
+
         /*This allows us to catch any new items that are being pasted into the panel
          and add them to the selection group, so that the user can instantly move them around*/
         //!!!

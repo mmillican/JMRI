@@ -1,5 +1,7 @@
 package jmri.jmrit.logixng.implementation;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+
 import java.beans.*;
 import java.io.PrintWriter;
 import java.util.*;
@@ -213,7 +215,8 @@ public abstract class AbstractMaleSocket implements MaleSocket {
     @Override
     public final String getLongDescription(Locale locale) {
         String s = _object.getLongDescription(locale);
-        if (!_listen) {
+        // Only the innermost male socket should add "::: Listen"
+        if (!_listen && !(getObject() instanceof MaleSocket)) {
             s += " ::: " + Base.getNoListenString();
         }
         return s;
@@ -863,6 +866,8 @@ public abstract class AbstractMaleSocket implements MaleSocket {
     }
 
     @Override
+    @SuppressFBWarnings(value = {"THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"},
+            justification = "We rethrow exception if it's a runtime exception")
     public void handleError(Base item, String message, RuntimeException e, Logger log) throws JmriException {
 
         ErrorHandlingType errorHandlingType = getErrorHandlingType();

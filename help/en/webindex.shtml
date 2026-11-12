@@ -129,6 +129,11 @@
                         <a href="package/jmri/jmrit/beantable/BlockEdit.shtml">Edit Blocks </a>
                         <ul></ul>
                     </li>
+                      
+                    <li>
+                        <a href="package/jmri/jmrit/trainrecord/TrainTracking.shtml">Train Tracking </a>
+                        <ul></ul>
+                    </li>
                      
                 </ul>
             </li>
@@ -432,12 +437,7 @@
             </li>
              
             <li>
-                <a href="html/hardware/dcc-ex/index.shtml">DCC-EX EX-CommandStation Hardware, Connection, Tools </a>
-                <ul></ul>
-            </li>
-             
-            <li>
-                <a href="html/hardware/dccpp/index.shtml">DCC++ Hardware, Connection, Tools </a>
+                <a href="html/hardware/dcc-ex/index.shtml">DCC-EX Hardware, Connection, Tools </a>
                 <ul></ul>
             </li>
              
@@ -1895,6 +1895,11 @@
             </li>
              
             <li>
+                <a href="html/tools/simulatedtrains/index.shtml">Simulated Trains </a>
+                <ul></ul>
+            </li>
+             
+            <li>
                 <a href="html/apps/SoundPro/SoundPro.shtml">SoundPro </a>
                 <ul></ul>
             </li>
@@ -2125,6 +2130,11 @@
              
             <li>
                 <a href="package/jmri/jmrit/logix/Tracker.shtml">Train Trackers (Warrants) </a>
+                <ul></ul>
+            </li>
+             
+            <li>
+                <a href="package/jmri/jmrit/trainrecord/TrainTracking.shtml">Train Tracking </a>
                 <ul></ul>
             </li>
              

@@ -2,10 +2,6 @@ package jmri.jmrit.operations.locations.schedules;
 
 import java.util.*;
 
-import org.jdom2.Element;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import jmri.InstanceManager;
 import jmri.beans.PropertyChangeSupport;
 import jmri.jmrit.operations.locations.*;
@@ -14,10 +10,14 @@ import jmri.jmrit.operations.setup.Control;
 import jmri.jmrit.operations.trains.schedules.TrainSchedule;
 import jmri.jmrit.operations.trains.schedules.TrainScheduleManager;
 
+import org.jdom2.Element;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Represents a car delivery schedule for a location
  *
- * @author Daniel Boudreau Copyright (C) 2009, 2011, 2013
+ * @author Daniel Boudreau Copyright (C) 2009, 2011, 2013, 2026
  */
 public class Schedule extends PropertyChangeSupport implements java.beans.PropertyChangeListener {
 
@@ -262,6 +262,31 @@ public class Schedule extends PropertyChangeSupport implements java.beans.Proper
         }
         return out;
     }
+    
+    /**
+     * Get a list of ScheduleItems sorted by hit order
+     *
+     * @return list of ScheduleItems ordered by hits
+     */
+    public List<ScheduleItem> getItemsByHitList() {
+        // first get by sequence list
+        List<ScheduleItem> sortList = getItemsBySequenceList();
+        // now re-sort
+        List<ScheduleItem> out = new ArrayList<ScheduleItem>();
+
+        for (ScheduleItem si : sortList) {
+            for (int j = 0; j < out.size(); j++) {
+                if (si.getHits() < out.get(j).getHits()) {
+                    out.add(j, si);
+                    break;
+                }
+            }
+            if (!out.contains(si)) {
+                out.add(si);
+            }
+        }
+        return out;
+    }
 
     /**
      * Places a ScheduleItem earlier in the schedule
@@ -364,6 +389,12 @@ public class Schedule extends PropertyChangeSupport implements java.beans.Proper
                                 si.getRoadName()) == null)) {
             status = Bundle.getMessage("NotValid", si.getRoadName());
         }
+        else if (!si.getRoadName().equals(ScheduleItem.NONE) &&
+                !si.getReceiveLoadName().equals(ScheduleItem.NONE) &&
+                !track.isRoadNameAndLoadTypeAccepted(si.getRoadName(), InstanceManager.getDefault(CarLoads.class)
+                        .getLoadType(si.getTypeName(), si.getReceiveLoadName()))) {
+            status = Bundle.getMessage("NotValid", si.getRoadName() + CarRoads.SPLIT_CHAR + si.getReceiveLoadName());
+        }
         // check loads
         else if (!si.getReceiveLoadName().equals(ScheduleItem.NONE) &&
                 (!track.isLoadNameAndCarTypeAccepted(si.getReceiveLoadName(), si.getTypeName()) ||
@@ -392,7 +423,8 @@ public class Schedule extends PropertyChangeSupport implements java.beans.Proper
                         si.getDestinationTrack() + " (" + Bundle.getMessage("Type") + ")");
 
             } else if (!si.getRoadName().equals(ScheduleItem.NONE) &&
-                    !si.getDestinationTrack().isRoadNameAccepted(si.getRoadName())) {
+                    !si.getDestinationTrack().isRoadNameAndLoadTypeAccepted(si.getRoadName(), InstanceManager
+                            .getDefault(CarLoads.class).getLoadType(si.getTypeName(), si.getShipLoadName()))) {
                 status = Bundle.getMessage("NotValid",
                         si.getDestinationTrack() + " (" + Bundle.getMessage("Road") + ")");
             } else if (!si.getShipLoadName().equals(ScheduleItem.NONE) &&

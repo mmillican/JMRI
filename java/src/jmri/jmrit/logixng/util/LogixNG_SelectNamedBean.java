@@ -27,9 +27,6 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
     private final Class<E> _class;
     private final Manager<E> _manager;
     private final LogixNG_SelectTable _selectTable;
-    private final PropertyChangeListener _listener;
-    private boolean _listenToMemory;
-    private boolean _listenersAreRegistered;
     private boolean _onlyDirectAddressingAllowed;
 
     private NamedBeanAddressing _addressing = NamedBeanAddressing.Direct;
@@ -43,22 +40,20 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
     private String _delayedNamedBean;
 
 
-    public LogixNG_SelectNamedBean(AbstractBase base, Class<E> clazz, Manager<E> manager, PropertyChangeListener listener) {
+    public LogixNG_SelectNamedBean(AbstractBase base, Class<E> clazz, Manager<E> manager) {
         _base = base;
         _inUse = () -> true;
         _class = clazz;
         _manager = manager;
         _selectTable = new LogixNG_SelectTable(_base, _inUse);
-        _listener = listener;
     }
 
-    public LogixNG_SelectNamedBean(AbstractBase base, Class<E> clazz, Manager<E> manager, InUse inUse, PropertyChangeListener listener) {
+    public LogixNG_SelectNamedBean(AbstractBase base, Class<E> clazz, Manager<E> manager, InUse inUse) {
         _base = base;
         _inUse = inUse;
         _class = clazz;
         _manager = manager;
         _selectTable = new LogixNG_SelectTable(_base, _inUse);
-        _listener = listener;
     }
 
     public void setOnlyDirectAddressingAllowed() {
@@ -75,7 +70,6 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
         copy.setLocalVariable(_localVariable);
         copy.setReference(_reference);
         copy.setMemory(_memoryHandle);
-        copy.setListenToMemory(_listenToMemory);
         copy.setFormula(_formula);
         _selectTable.copy(copy._selectTable);
     }
@@ -100,12 +94,29 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
         return _addressing;
     }
 
+    /**
+     * Set the name of the bean to look up when {@link #setup()} is called,
+     * for a bean that may not exist yet when this is loaded.
+     * <p>
+     * The name is looked up at each setup until the bean is found. Setting or
+     * removing the bean in any other way replaces it.
+     *
+     * @param name the name of the bean
+     */
     public void setDelayedNamedBean(@Nonnull String name) {
         _delayedNamedBean = name;
     }
 
     public void setup() {
-        if (_delayedNamedBean != null) setNamedBean(_delayedNamedBean);
+        if (_delayedNamedBean != null) {
+            String name = _delayedNamedBean;
+            setNamedBean(name);
+            if (_handle == null) {
+                // Not found yet. Try again at the next setup, for example
+                // after the file that creates the bean is loaded.
+                _delayedNamedBean = name;
+            }
+        }
     }
 
     public void setNamedBean(@Nonnull String name) {
@@ -121,6 +132,7 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
 
     public void setNamedBean(@Nonnull NamedBeanHandle<E> handle) {
         _base.assertListenersAreNotRegistered(log, "setNamedBean");
+        _delayedNamedBean = null;
         _handle = handle;
         _manager.addVetoableChangeListener(this);
     }
@@ -137,6 +149,7 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
 
     public void removeNamedBean() {
         _base.assertListenersAreNotRegistered(log, "setNamedBean");
+        _delayedNamedBean = null;
         if (_handle != null) {
             _manager.removeVetoableChangeListener(this);
             _handle = null;
@@ -203,14 +216,6 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
 
     public NamedBeanHandle<Memory> getMemory() {
         return _memoryHandle;
-    }
-
-    public void setListenToMemory(boolean listenToMemory) {
-        _listenToMemory = listenToMemory;
-    }
-
-    public boolean getListenToMemory() {
-        return _listenToMemory;
     }
 
     public void setLocalVariable(@Nonnull String localVariable) {
@@ -328,7 +333,7 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
                 break;
 
             case Memory:
-                namedBean = Bundle.getMessage(locale, "AddressByMemory_Listen", memoryName, Base.getListenString(_listenToMemory));
+                namedBean = Bundle.getMessage(locale, "AddressByMemory", memoryName);
                 break;
 
             case LocalVariable:
@@ -352,32 +357,6 @@ public class LogixNG_SelectNamedBean<E extends NamedBean> implements VetoableCha
                 throw new IllegalArgumentException("invalid _addressing: " + _addressing.name());
         }
         return namedBean;
-    }
-
-    /**
-     * Register listeners if this object needs that.
-     */
-    public void registerListeners() {
-        if (!_listenersAreRegistered
-                && (_addressing == NamedBeanAddressing.Memory)
-                && (_memoryHandle != null)
-                && _listenToMemory) {
-            _memoryHandle.getBean().addPropertyChangeListener("value", _listener);
-            _listenersAreRegistered = true;
-        }
-    }
-
-    /**
-     * Unregister listeners if this object needs that.
-     */
-    public void unregisterListeners() {
-        if (_listenersAreRegistered
-                && (_addressing == NamedBeanAddressing.Memory)
-                && (_memoryHandle != null)
-                && _listenToMemory) {
-            _memoryHandle.getBean().removePropertyChangeListener("value", _listener);
-            _listenersAreRegistered = false;
-        }
     }
 
     @Override

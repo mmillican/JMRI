@@ -588,7 +588,7 @@ function processPanelXML($returnedData, $success, $xhr) {
                                 $widget['id'] = $widget.siblings[i];         // use id already set in sibling array
                                 $widget.name = $(item).attr('sensor');
                                 $widget['icon2'] = $(item).attr('url');
-                                if (i < actives.size() - 1) { //only save widget and make a new one if more than one active found
+                                if (i < actives.length - 1) { //only save widget and make a new one if more than one active found
                                     $preloadWidgetImages($widget); //start loading all images
                                     $widget['safeName'] = $safeName($widget.name);  //add a html-safe version of name
                                     $widget["systemName"] = $widget.name;
@@ -831,8 +831,8 @@ function processPanelXML($returnedData, $success, $xhr) {
                             if (isUndefined($widget.styles.width)) { //set missing width
                                 if (isDefined($widget.colWidth)) { 
                                     $widget.styles['width'] = $widget.colWidth + "em";
-                                } else {
-                                    $widget.styles['width'] = "5em";
+                                //} else {
+                                    //$widget.styles['width'] = "5em"; //removed to let memoryComboIcon autosize to fit contents
                                 }
                             }
                             var items = $(this).find('itemList').children('item');
@@ -1842,6 +1842,9 @@ var $getTextCSSFromObj = function($widget) {
     //check for new hasBackground element, ignore background colors unless set to yes
     if (isDefined($widget.hasBackground) && $widget.hasBackground == "yes") {
         $retCSS['background-color'] = "rgb(" + $widget.redBack + "," + $widget.greenBack + "," + $widget.blueBack + ") ";
+    } else {
+        // if no background specified, default to transparent
+        $retCSS['background-color'] = "transparent";
     }
     if (isUndefined($widget.hasBackground) && isDefined($widget.redBack)) {
         $retCSS['background-color'] = "rgb(" + $widget.redBack + "," + $widget.greenBack + "," + $widget.blueBack + ") ";
@@ -1977,7 +1980,7 @@ var $setWidgetPosition = function(e) {
         // reposition on every icon load, as the icons can be different sizes.
         if (e.is("img") && ($widget.degrees !== 0 || $widget.scale != 1.0)) {
             e.unbind('load');
-            e.load(function() {
+            e.on('load', function() {
                 $setWidgetPosition($(this));
             });
         }
@@ -2631,6 +2634,12 @@ $(document).ready(function() {
         // note: the functions and parameter names must match exactly those in web/js/jquery.jmri.js
         // see for example jmri/server/json/turnout/turnout-server.json
         jmri = $.JMRI({
+            hello: function() {
+                // The JSON socket is ready only after the hello handshake.
+                jmri.socket.send("panelDisplayOptions", {
+                    name: decodeURIComponent(panelName.split("/").pop())
+                });
+            },
             didReconnect: function() {
                 // if a reconnect is triggered, reload the page - it is the
                 // simplest method to refresh every object in the panel
@@ -2667,20 +2676,16 @@ $(document).ready(function() {
             },
             block: function(name, value, data) {
                 //console.log("HEARD BLOCK " + name + " value=" + value);
-                if (value !== null) {
-                    if (value.type == "idTag") {
-                        value = value.data.userName; // for idTags, use the value in userName instead
-                    } else if (value.type == "reporter") {
-                        value = value.data.value;    // for reporters, use the value in data instead
-                    } else if (value.type == "rosterEntry") {
-                        if (value.data.icon !== null) {
-                            value = "<html><img src='" + value.data.icon + "'></html>"; // for rosterEntries, create an image tag instead
-                        } else {
-                            value = value.data.name; // if roster icon not set, just show the name
-                        }
-                    }
+                value = valueToShow(value);
+                // A Block Contents icon shows the train in the block or, when there is none, the train
+                // the block is allocated to, marked as on a JMRI panel. An input icon edits the value itself.
+                var shown = value;
+                if (value === null && isDefined(data.allocatedValue) && data.allocatedValue !== null) {
+                    shown = allocatedValueToShow(data.allocatedValue);
                 }
-                updateWidgets(name, value, data);
+                updateWidgets(name, value, data, function($widget) {
+                    return $widget.widgetType == "BlockContentsIcon" ? shown : value;
+                });
             },
             oblock: function(name, status, data) { // data contains data.status (Allocated, Occupied,... not state)
                 //console.log("HEARD JSON OBLOCK " + name + " status=" + status + " (" + data.status + ")");
@@ -2691,22 +2696,16 @@ $(document).ready(function() {
             layoutBlock: function(name, value, data) {
                 setBlockColor(name, data.blockColor);
             },
-            memory: function(name, value, data) {
-                if (value !== null) {
-                    //console.log("MEMORY " + name + " value=" + value + " data=" + data);
-                    if (value.type == "idTag") {
-                        value = value.data.userName; // for idTags, use the value in userName instead
-                    } else if (value.type == "reporter"){
-                        value = value.data.value;    // for reporters, use the value in data instead
-                    } else if (value.type == "rosterEntry") {
-                        if (value.data.icon !== null) {
-                            value = "<html><img src='" + value.data.icon + "'></html>"; // for rosterEntries, create an image tag instead
-                        } else {
-                            value = value.data.name; // if roster icon not set, just show the name
-                        }
-                    }
+            panelDisplayOptions: function(name, value) {
+                if (name === $gPanel.name) {
+                    // The XML contains the authoritative display options and
+                    // the existing renderer rebuilds the panel from that XML.
+                    location.reload(false);
                 }
-                updateWidgets(name, value, data);
+            },
+            memory: function(name, value, data) {
+                //console.log("MEMORY " + name + " value=" + value + " data=" + data);
+                updateWidgets(name, valueToShow(value), data);
             },
             reporter: function(name, value, data) {
                 //console.log("REPORTER " + name + " value=" + value + " data=" + data);
@@ -3265,10 +3264,19 @@ function $drawTurnout($widget) {
         return;
     }
  
-    //set erase color and width
+    //set erase color
     var $eraseColor = $gPanel.backgroundcolor;
-    var $eraseWidth = $gPanel.mainlinetrackwidth;
  
+    //erase Unknown circle by saving and restoring the to-be-covered pixels
+    if ($widget.showunknown == "yes") {
+        halfsize = $gPanel.turnoutcirclesize * SIZE // circle size is radius, so this is half the copied/restored area
+        if (! isDefined($widget.unknownSnippet)) {  // first pass through, we capture the base image
+            $widget.unknownSnippet = $gCtx.getImageData($widget.xcen * 1 - halfsize, $widget.ycen * 1 - halfsize, halfsize * 2, halfsize * 2);
+        } else {
+            $gCtx.putImageData($widget.unknownSnippet, $widget.xcen * 1 - halfsize, $widget.ycen * 1 - halfsize);
+        }
+    }
+
     //set colors and widths based on connected segments and blocks
     var $colorA = $getLegColor($gWidgets[$widget.connectaname], $widget.blockname);
     var $colorB = $getLegColor($gWidgets[$widget.connectbname], 
@@ -3296,6 +3304,7 @@ function $drawTurnout($widget) {
     //turnout A--+--B
     //            \-C
     if ($widget.type == LH_TURNOUT || $widget.type == RH_TURNOUT || $widget.type == WYE_TURNOUT) {
+        
         //always draw from a to cen
         $drawLineP(a, cen, $colorA, $widthA); //a to cen
 
@@ -3327,12 +3336,27 @@ function $drawTurnout($widget) {
         var cd = $point_midpoint(c, d);
 
         if ($widget.state == CLOSED || $widget.state == THROWN) {
-            $drawLineP(a, b, $eraseColor, $eraseWidth);      //erase A to B
-            $drawLineP(c, d, $eraseColor, $eraseWidth);      //erase C to D
-            $drawLineP(ab, cd, $eraseColor, $eraseWidth);    //erase midAB to midDC
-            $drawLineP(a, c, $eraseColor, $eraseWidth);      //erase A to C
-            $drawLineP(b, d, $eraseColor, $eraseWidth);      //erase B to D
-            if ($widget.state == $widget.continuing) {
+ 
+            // erase any existing lines
+            $drawLineP(a, ab, $eraseColor, $widthA+1);    //A to mid ab
+            $drawLineP(b, ab, $eraseColor, $widthB+1);    //B to mid ab
+            $drawLineP(c, cd, $eraseColor, $widthC+1);    //C to mid cd
+            $drawLineP(d, cd, $eraseColor, $widthD+1);    //D to mid cd
+            if ($widget.type == DOUBLE_XOVER) {
+                $drawLineP(a, cen, $eraseColor, $widthA+1);   //A to cen
+                $drawLineP(b, cen, $eraseColor, $widthB+1);   //B to cen
+                $drawLineP(c, cen, $eraseColor, $widthC+1);   //C to cen
+                $drawLineP(d, cen, $eraseColor, $widthD+1);   //D to cen
+            } else if ($widget.type == RH_XOVER) {
+                $drawLineP(ab, cen, $eraseColor, $widthA+1);  //midAB to cen
+                $drawLineP(cen, cd, $eraseColor, $widthC+1);  //cen to midDC
+            } else {  //LH_XOVER
+                $drawLineP(ab, cen, $eraseColor, $widthB+1);  //midAB to cen
+                $drawLineP(cen, cd, $eraseColor, $widthD+1);  //cen to midDC
+            }
+
+ 
+             if ($widget.state == $widget.continuing) {
                 //draw closed legs
                 $drawLineP(a, ab, $colorA, $widthA);    //A to mid ab
                 $drawLineP(b, ab, $colorB, $widthB);    //B to mid ab
@@ -3440,6 +3464,15 @@ function $drawTurnout($widget) {
             }
         }
     }
+    
+    if (($widget.showunknown == "yes") && ($widget.state == UNKNOWN)) {
+        // draw the unknown indicator
+        // colors are hard to manipulate in JS, so we draw the circle as the track color
+        // and the text as the background color, assuming that this will have contrast
+        $fillCircle($widget.xcen * 1, $widget.ycen * 1, $gPanel.turnoutcirclesize * SIZE, $colorA);
+        $drawText($widget.xcen * 1, $widget.ycen * 1, "?", $eraseColor, $gPanel.turnoutcirclesize * SIZE * 2); // * 2 because circle size is radius
+    }
+
 }   // function $drawTurnout($widget)
 
 // compute width of turnout leg based on connected segment, then block type
@@ -3974,6 +4007,8 @@ function $drawLine($p1x, $p1y, $p2x, $p2y, $color, $width, dashArray) {
     $gCtx.moveTo($p1x, $p1y);
     $gCtx.lineTo($p2x, $p2y);
 
+    $gCtx.lineCap = 'round'; 
+    
     $gCtx.stroke();
 
     if (isDefined(dashArray)) {
@@ -4185,6 +4220,21 @@ function $plotBezier(points, depth, displacement) {
     }
 }
 
+function $drawText($px, $py, $text, $color, $size) {
+    $gCtx.save();   // save current line width and color
+
+    // set color
+    $gCtx.fillStyle = $color;
+
+    $gCtx.font = 'bold '+$size+'px Arial';
+
+    // center the text on x,y and draw
+    metrics = $gCtx.measureText($text);
+    $gCtx.fillText($text, $px-metrics.width/2, $py+(metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent)/2);
+
+    $gCtx.restore();        // restore color and font back to default
+}
+
 function $point_log(prefix, p) {
     log.log(prefix + ": {" + p[0] + ", " + p[1] + "}");
 }
@@ -4365,21 +4415,51 @@ function createPanelCanvas() {
     }    
 };
 
-function updateWidgets(name, state, data) {
-    // update all widgets based on the element that changed, using systemname
+// update all widgets based on the element that changed; stateFor, if given, picks the state for each widget
+function updateWidgets(name, state, data, stateFor) {
+    var stateOf = function(widgetId) {
+        return isDefined(stateFor) ? stateFor($gWidgets[widgetId]) : state;
+    };
+    // using systemname
     if (whereUsed[name]) {
         //log.log("updateWidgets(" + name + ", " + state + ")");
         $.each(whereUsed[name], function(index, widgetId) {
-            $setWidgetState(widgetId, state, data);
+            $setWidgetState(widgetId, stateOf(widgetId), data);
         });
     }
-    //update all widgets based on the element that changed, using username
+    // using username
     if (isDefined(data.userName) && whereUsed[data.userName]) {
         //log.log("updateWidgets by username (" + data.userName + "), " + state);
         $.each(whereUsed[data.userName], function(index, widgetId) {
-            $setWidgetState(widgetId, state, data);
+            $setWidgetState(widgetId, stateOf(widgetId), data);
         });
     }
+}
+
+// the text or html to show for a memory or block value: idTags by user name, reporters by their value,
+// roster entries by their icon or name, anything else as it is
+function valueToShow(value) {
+    if (value === null || isUndefined(value)) {
+        return null;
+    } else if (value.type == "idTag") {
+        return value.data.userName;
+    } else if (value.type == "reporter") {
+        return value.data.value;
+    } else if (value.type == "rosterEntry") {
+        if (value.data.icon !== null) {
+            return "<html><img src='" + value.data.icon + "'></html>";
+        }
+        return value.data.name; // if roster icon not set, just show the name
+    }
+    return value;
+}
+
+// the html to show for the train a block is allocated to while it is not yet in the block: its name in
+// italics after an arrow, as on a JMRI panel; a roster entry by its name rather than its icon
+function allocatedValueToShow(allocatedValue) {
+    var name = (allocatedValue.type == "rosterEntry") ? allocatedValue.data.name : valueToShow(allocatedValue);
+    name = String(name).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    return "<html><i>\u2192 " + name + "</i></html>";
 }
 
 function updateOccupancy(sensorName, state, data) {

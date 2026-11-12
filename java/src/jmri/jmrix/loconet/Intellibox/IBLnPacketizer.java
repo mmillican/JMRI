@@ -1,6 +1,5 @@
 package jmri.jmrix.loconet.Intellibox;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import jmri.jmrix.loconet.LnPacketizer;
 import jmri.jmrix.loconet.LocoNetMessage;
 import jmri.jmrix.loconet.LocoNetMessageException;
@@ -31,8 +30,6 @@ import jmri.jmrix.loconet.LocoNetSystemConnectionMemo;
  */
 public class IBLnPacketizer extends LnPacketizer {
 
-    @SuppressFBWarnings(value = "ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD",
-            justification = "Only used during system initialization")
     public IBLnPacketizer() {
         super(new LocoNetSystemConnectionMemo());
         echo = true;
@@ -50,8 +47,6 @@ public class IBLnPacketizer extends LnPacketizer {
          */
         LnPacketizer trafficController;
 
-        @SuppressFBWarnings(value = "ST_WRITE_TO_STATIC_FROM_INSTANCE_METHOD",
-                justification = "single threaded during init; will eventually be replaced for multi-connection support")
         public RcvHandler(LnPacketizer lt) {
             trafficController = lt;
         }
@@ -76,14 +71,10 @@ public class IBLnPacketizer extends LnPacketizer {
                 try {
                     // start by looking for command -  skip if bit not set
                     while (((opCode = (readNextByteFromUSB() & 0xFF)) & 0x80) == 0) {
-                        if (log.isDebugEnabled()) { // Avoid building unneeded Strings
-                            log.debug("Skipping: {}", Integer.toHexString(opCode));
-                        }
+                        log.debug("Skipping: {}", Integer.toHexString(opCode));
                     }
                     // here opCode is OK. Create output message
-                    if (log.isDebugEnabled()) { // Avoid building unneeded Strings
-                        log.debug("Start message with opcode: {}", Integer.toHexString(opCode));
-                    }
+                    log.debug("Start message with opcode: {}", Integer.toHexString(opCode));
                     LocoNetMessage msg = null;
                     while (msg == null) {
                         try {
@@ -155,10 +146,18 @@ public class IBLnPacketizer extends LnPacketizer {
                         throw new LocoNetMessageException();
                     }
                     // message is complete, dispatch it !!
-                    {
-                        if (log.isDebugEnabled()) {
-                            log.debug("queue message for notification");
-                        }
+                    msg.setReceivedTime(System.nanoTime());
+                    log.trace("message complete: {}", msg);
+
+                    // check if this message was supposed to be ignored
+                    // sentList will be empty if preference "LoconetUpdateSlotOnMessageCreation" is not activated
+                    if(trafficController.getSentList().contains(msg)) {
+                        trafficController.getSentList().remove(msg);
+                        log.trace("found packet {} in sentList, ignoring. {} packets in sentList remaining.", msg, trafficController.getSentList().size());
+                    }
+                    else {
+                        log.trace("queue message for notification: {}", msg);
+
                         final LocoNetMessage thisMsg = msg;
                         final LnPacketizer thisTc = trafficController;
                         // return a notification via the queue to ensure end

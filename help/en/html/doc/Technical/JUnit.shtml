@@ -427,6 +427,9 @@ on <a href="StartUpScripts.shtml">startup scripts</a>.
       "src/jmri/Version.java", and its test class is "jmri.VersionTest" found in
       "test/jmri/VersionTest.java".</p>
 
+      <p>To test code that works with moving trains, such as Blocks, Dispatcher and Warrants,
+      see <a href="simulatedtrains.shtml">Writing Tests with Simulated Trains</a>.</p>
+
       <h3 id="writeAddl4ExistClass">Writing Additional Tests for an Existing Class</h3>
 
       <p>To write additional tests for a class with existing tests, first locate the test class.
@@ -619,12 +622,10 @@ line:<br>
       </ol>
 
       <p>Note: Our <a href="ContinuousIntegration.shtml">CI test</a> executables are configured to
-      fail if any FATAL or ERROR messages are emitted instead of being handled. This means that
-      although you can run your tests successfully on your own computer if they're emitting ERROR
-      messages, but you won't be able to merge your code into the common repository until those are
-      handled. It's currently OK to emit WARN-level messages during CI testing, but that will also
-      be restricted (cause the test to fail) during the 5.* development series, so please
-      suppress or handle those messages too.</p>
+      fail if any FATAL, ERROR or WARN messages are emitted instead of being handled. This means that
+      although you can run your tests successfully on your own computer if they're emitting ERROR or
+      WARN messages, but you won't be able to merge your code into the common repository until those
+      are handled.</p>
 
       <h3 id="ResetInstMgr">Resetting the InstanceManager</h3>
       If you are testing code that is going to reference the InstanceManager, you should clear and

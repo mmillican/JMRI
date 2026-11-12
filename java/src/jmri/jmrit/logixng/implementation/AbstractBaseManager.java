@@ -9,6 +9,7 @@ import java.util.List;
 import javax.annotation.Nonnull;
 import javax.annotation.OverridingMethodsMustInvokeSuper;
 
+import jmri.JmriUncheckedException;
 import jmri.NamedBean;
 import jmri.jmrit.logixng.*;
 import jmri.managers.AbstractManager;
@@ -89,6 +90,22 @@ public abstract class AbstractBaseManager<E extends NamedBean> extends AbstractM
     /** {@inheritDoc} */
     @Override
     @OverridingMethodsMustInvokeSuper
+    public void deleteChildren(@Nonnull MaleSocket socket, @Nonnull String property) throws PropertyVetoException {
+        for (int i=socket.getChildCount()-1; i >= 0; i--) {
+            FemaleSocket child = socket.getChild(i);
+            if (child.isConnected()) {
+                MaleSocket maleSocket = child.getConnectedSocket();
+                maleSocket.getManager().deleteBean(maleSocket, property);
+                if (property.equals("DoDelete")) { // NOI18N
+                    child.disconnect();
+                }
+            }
+        }
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    @OverridingMethodsMustInvokeSuper
     public void deregister(@Nonnull E s) {
         // A LogixNG action or expression is contained in one or more male
         // sockets. A male socket might be contained in another male socket.
@@ -120,7 +137,7 @@ public abstract class AbstractBaseManager<E extends NamedBean> extends AbstractM
     @SuppressFBWarnings(value = "OVERRIDING_METHODS_MUST_INVOKE_SUPER",
             justification = "This method must never be called")
     public void register(@Nonnull E s) {
-        throw new RuntimeException("Use BaseManager.registerBean() instead");
+        throw new JmriUncheckedException("Use BaseManager.registerBean() instead");
     }
 
     @Override

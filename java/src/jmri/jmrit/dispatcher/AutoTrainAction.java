@@ -1,6 +1,5 @@
 package jmri.jmrit.dispatcher;
 
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import java.util.ArrayList;
 import java.util.Iterator;
 
@@ -13,6 +12,7 @@ import jmri.SignalMast;
 import jmri.SignalMastManager;
 import jmri.TransitSection;
 import jmri.TransitSectionAction;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -219,6 +219,11 @@ public class AutoTrainAction {
 
     // this method is called when the state of a Block in an Allocated Section changes
     protected synchronized void handleBlockStateChange(AllocatedSection as, Block b) {
+        handleBlockStateChange(as, b, b.getState());
+    }
+
+    // this method is called with the state the Block changed to
+    protected synchronized void handleBlockStateChange(AllocatedSection as, Block b, int state) {
         // Ignore call if not waiting on Block state change
         for (int i = 0; i < _activeActionList.size(); i++) {
             if (_activeActionList.get(i).getWaitingForBlock()) {
@@ -226,8 +231,8 @@ public class AutoTrainAction {
                 Block target = InstanceManager.getDefault(jmri.BlockManager.class).getBlock(tsa.getStringWhen());
                 if (b == target) {
                     // waiting on state change for this block
-                    if (((b.getState() == Block.OCCUPIED) && (tsa.getWhenCode() == TransitSectionAction.BLOCKENTRY))
-                            || ((b.getState() == Block.UNOCCUPIED) && (tsa.getWhenCode() == TransitSectionAction.BLOCKEXIT))) {
+                    if (((state == Block.OCCUPIED) && (tsa.getWhenCode() == TransitSectionAction.BLOCKENTRY))
+                            || ((state == Block.UNOCCUPIED) && (tsa.getWhenCode() == TransitSectionAction.BLOCKEXIT))) {
                         checkDelay(tsa);
                     }
                 }
@@ -361,8 +366,6 @@ public class AutoTrainAction {
     // this method is called to execute the action, when the "When" event has happened.
     // it is "public" because it may be called from a TransitSectionAction.
 // djd debugging - need to check this out - probably useless, but harmless
-    @SuppressFBWarnings(value = "SWL_SLEEP_WITH_LOCK_HELD",
-            justification = "used only by thread that can be stopped, no conflict with other threads expected")
     public synchronized void executeAction(TransitSectionAction tsa) {
         if (tsa == null) {
             log.error("executeAction called with null TransitSectionAction");
