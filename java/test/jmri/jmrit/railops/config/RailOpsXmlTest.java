@@ -73,14 +73,31 @@ public class RailOpsXmlTest {
         RailOpsXml xml = new RailOpsXml();
         ApiSettings.setApiUrl("https://localhost:5001/");
         ApiSettings.setApiKey("round-trip");
+        SyncSettings.getDefault().setIntervalMinutes(30);
+        SyncSettings.getDefault().setCommentSync(true);
         xml.save();
 
         ApiSettings.setApiUrl(ApiSettings.DEFAULT_API_URL);
         ApiSettings.setApiKey("");
+        SyncSettings.getDefault().setIntervalMinutes(SyncSettings.DEFAULT_INTERVAL_MINUTES);
+        SyncSettings.getDefault().setCommentSync(false);
         xml.initialize();
 
         assertEquals("https://localhost:5001/", ApiSettings.getApiUrl());
         assertEquals("round-trip", ApiSettings.getApiKey());
+        assertEquals(30, SyncSettings.getDefault().getIntervalMinutes());
+        assertTrue(SyncSettings.getDefault().isCommentSync());
+    }
+
+    @Test
+    public void legacyFileGetsDefaultSyncSettings() throws IOException {
+        FileUtil.setUserFilesPath(profile, userFilesDir.getAbsolutePath() + File.separator);
+        writeLegacy(new File(userFilesDir, "railops" + File.separator + "railops.xml"));
+
+        InstanceManager.getDefault(RailOpsXml.class);
+
+        assertEquals(SyncSettings.DEFAULT_INTERVAL_MINUTES, SyncSettings.getDefault().getIntervalMinutes());
+        assertFalse(SyncSettings.getDefault().isCommentSync(), "comment sync is off by default");
     }
 
     @Test

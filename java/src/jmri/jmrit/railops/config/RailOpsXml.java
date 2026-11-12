@@ -83,6 +83,7 @@ public class RailOpsXml extends XmlFile implements InstanceManagerAutoDefault, I
         doc.addContent(0, p);
 
         root.addContent(ApiSettings.store());
+        root.addContent(SyncSettings.getDefault().store());
 
         writeXML(file, doc);
     }
@@ -100,6 +101,7 @@ public class RailOpsXml extends XmlFile implements InstanceManagerAutoDefault, I
         }
 
         ApiSettings.load(root);
+        SyncSettings.getDefault().load(root);
     }
 
     /**
