@@ -14,6 +14,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 import javax.annotation.CheckForNull;
 
@@ -58,13 +59,24 @@ import org.slf4j.LoggerFactory;
  * otherwise the model is left alone and a conflict waits for the user. A JMRI model change
  * reaches every linked engine of that model, because each of them reads the new value.
  * <p>
+ * JMRI renumbers and deletes seen by the {@link ChangeTracker} are applied first: a renumbered
+ * item is sent with its new external ID, and a deleted one is unlinked (RailOps keeps the
+ * item). Two items that swapped road numbers both fail on the server, so they are moved to
+ * temporary numbers in RailOps and then sent again.
+ * <p>
  * Items that are not linked are left to the reconcile window. Every call blocks, so run it off
- * the EDT, and never at the same time as {@link Reconciler}.
+ * the EDT. A run holds the store's run lock throughout.
  */
 public final class SyncEngine {
 
     /** How many closed conflicts to keep for display once RailOps has them. */
     static final int KEEP_CLOSED_CONFLICTS = 500;
+
+    /** Prefix of the temporary road number and external ID used to swap road numbers. */
+    static final String PARKED_PREFIX = "railops-swap-"; // NOI18N
+
+    private static final String ROAD_NUMBER_IN_USE = "Sync.RowRoadNumberInUse"; // NOI18N
+    private static final String LINK_MISMATCH = "Sync.RowLinkMismatch"; // NOI18N
 
     /** What a run did. */
     public static final class Result {
@@ -79,6 +91,7 @@ public final class SyncEngine {
         private int _deletedInRailOps;
         private int _missingInJmri;
         private int _notLinked;
+        private int _unlinked;
         private final List<String> _problems = new ArrayList<>();
 
         /** @return change-feed rows read */
@@ -134,6 +147,11 @@ public final class SyncEngine {
             return _notLinked;
         }
 
+        /** @return linked items deleted in JMRI, now unlinked (RailOps keeps them) */
+        public int getUnlinked() {
+            return _unlinked;
+        }
+
         /** @return one line per held or failed item */
         public List<String> getProblems() {
             return _problems;
@@ -142,7 +160,7 @@ public final class SyncEngine {
         /** @return a one-paragraph summary for the Sync window */
         public String summary() {
             return Bundle.getMessage("SyncResult", _changes, _updatedInJmri, _updatedInRailOps, _conflicts,
-                    _openConflicts, _held + _failed, _deletedInRailOps, _missingInJmri);
+                    _openConflicts, _held + _failed, _deletedInRailOps, _missingInJmri, _unlinked);
         }
     }
 
@@ -233,6 +251,8 @@ public final class SyncEngine {
     private final OperationsRoster _roster;
     private final SyncStateStore _store;
     private final boolean _commentSync;
+    @CheckForNull
+    private final ChangeTracker _tracker;
     private final Clock _clock;
 
     /**
@@ -240,16 +260,20 @@ public final class SyncEngine {
      * @param roster      the JMRI roster
      * @param store       this profile's sync state
      * @param commentSync whether comments sync
+     * @param tracker     JMRI's renumbers and deletes, or null when nothing is watching
      */
-    public SyncEngine(RailOpsClient client, OperationsRoster roster, SyncStateStore store, boolean commentSync) {
-        this(client, roster, store, commentSync, Clock.systemUTC());
+    public SyncEngine(RailOpsClient client, OperationsRoster roster, SyncStateStore store, boolean commentSync,
+            @CheckForNull ChangeTracker tracker) {
+        this(client, roster, store, commentSync, tracker, Clock.systemUTC());
     }
 
-    SyncEngine(RailOpsClient client, OperationsRoster roster, SyncStateStore store, boolean commentSync, Clock clock) {
+    SyncEngine(RailOpsClient client, OperationsRoster roster, SyncStateStore store, boolean commentSync,
+            @CheckForNull ChangeTracker tracker, Clock clock) {
         _client = client;
         _roster = roster;
         _store = store;
         _commentSync = commentSync;
+        _tracker = tracker;
         _clock = clock;
     }
 
@@ -263,6 +287,16 @@ public final class SyncEngine {
      * @throws InterruptedException if interrupted
      */
     public Result run() throws ApiException, IOException, InterruptedException {
+        ReentrantLock lock = _store.getRunLock();
+        lock.lockInterruptibly();
+        try {
+            return runLocked();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Result runLocked() throws ApiException, IOException, InterruptedException {
         SyncModels.Handshake h = _client.handshake();
         if (!h.compatible) {
             throw new IOException(Bundle.getMessage("TestConnectionIncompatible",
@@ -271,6 +305,9 @@ public final class SyncEngine {
         SyncState state = _store.getState();
         if (state.getCursor() == null) {
             throw new IOException(Bundle.getMessage("SyncNeedsReconcile"));
+        }
+        if (_tracker != null && _tracker.applyPending(state)) {
+            _store.save();
         }
         Result result = new Result();
         Map<EntityType, Map<String, ChangeKind>> changes = new HashMap<>();
@@ -294,6 +331,9 @@ public final class SyncEngine {
 
         sendConflicts(state);
         prune(state);
+        if (_tracker != null) {
+            _tracker.applyPending(state); // anything JMRI did during the run
+        }
         _store.save();
 
         for (EntityType type : List.of(EntityType.CAR, EntityType.LOCOMOTIVE)) {
@@ -341,6 +381,7 @@ public final class SyncEngine {
             throws ApiException, IOException, InterruptedException {
         Map<String, TrackedItem> tracked = state.getTracked(kind.getType());
         FieldContext ctx = new FieldContext(new Reconciler.PlanningResolver(mapper), _roster.isMetric());
+        unlinkRemoved(kind, state, result);
 
         for (Map.Entry<String, ChangeKind> e : changes.entrySet()) {
             TrackedItem t = tracked.get(e.getKey());
@@ -369,7 +410,7 @@ public final class SyncEngine {
             Local<J> local = new Local<>(item, kind.read(_roster, item));
             locals.put(e.getKey(), local);
             if (result._fullResync || changes.containsKey(e.getKey()) || t.isRecheck() || t.isLinkPending()
-                    || dirty(kind, e.getKey(), t, local.values, ctx, state)) {
+                    || t.isParked() || dirty(kind, e.getKey(), t, local.values, ctx, state)) {
                 candidates.add(e.getKey());
             }
         }
@@ -431,25 +472,183 @@ public final class SyncEngine {
                     rows.add(row);
                     toSend.add(plan);
                 } else {
-                    boolean pending = push && relinkNeeded(plan);
                     finish(kind, plan, plan.api, false, state, result);
-                    if (pending) {
-                        plan.tracked.setLinkPending(true);
-                    }
                 }
             }
             if (!rows.isEmpty()) {
-                SyncModels.UpsertResult<A> response = kind.upsert(_client, state.getInstallationId(), rows);
-                Map<String, SyncModels.UpsertRowResult<A>> byRow = new HashMap<>();
-                for (SyncModels.UpsertRowResult<A> r : response.rows) {
-                    byRow.put(r.clientRowId, r);
-                }
+                List<SyncModels.UpsertRowResult<A>> results = send(kind, toSend, rows, state);
                 for (int i = 0; i < toSend.size(); i++) {
-                    pushed(kind, toSend.get(i), byRow.get(Integer.toString(i)), state, result);
+                    pushed(kind, toSend.get(i), results.get(i), state, result);
                 }
             }
             _store.save();
         }
+    }
+
+    /**
+     * Send rows and return one result per row, in order. Rows the server refused because another
+     * row holds their road number or external ID are sent once more, which settles a chain of
+     * renumbers; rows still blocked by each other (a swap) are moved to temporary road numbers
+     * and external IDs first, then sent again.
+     */
+    private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> List<SyncModels.UpsertRowResult<A>> send(
+            RosterKind<J, A, U> kind, List<ItemPlan<J, A, U>> plans, List<U> rows, SyncState state)
+            throws ApiException, IOException, InterruptedException {
+        List<SyncModels.UpsertRowResult<A>> results = upsert(kind, rows, state);
+        List<Integer> blocked = blocked(results, null);
+        if (blocked.isEmpty()) {
+            return results;
+        }
+        resend(kind, rows, blocked, results, state);
+        blocked = blocked(results, blocked);
+        List<Integer> swap = swapping(kind, plans, rows, blocked);
+        if (swap.isEmpty()) {
+            return results;
+        }
+
+        List<U> parking = new ArrayList<>();
+        for (int i : swap) {
+            ItemPlan<J, A, U> plan = plans.get(i);
+            U row = kind.newRow();
+            row.clientRowId = Integer.toString(parking.size());
+            row.id = plan.id;
+            row.externalId = PARKED_PREFIX + plan.id;
+            row.railroadId = kind.getRoad().readApi(plan.api);
+            row.roadNumber = PARKED_PREFIX + plan.id;
+            parking.add(row);
+            plan.tracked.setParked(true);
+        }
+        _store.save(); // a crash from here on leaves the items marked, so the next run sends the real numbers
+        List<SyncModels.UpsertRowResult<A>> parked = upsert(kind, parking, state);
+        List<Integer> parkedOk = new ArrayList<>();
+        for (int k = 0; k < swap.size(); k++) {
+            ItemPlan<J, A, U> plan = plans.get(swap.get(k));
+            if (succeeded(parked.get(k))) {
+                plan.tracked.setLinkedAs(PARKED_PREFIX + plan.id);
+                parkedOk.add(swap.get(k));
+            } else {
+                plan.tracked.setParked(false);
+            }
+        }
+        _store.save();
+        resend(kind, rows, parkedOk, results, state);
+        return results;
+    }
+
+    private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> List<SyncModels.UpsertRowResult<A>> upsert(
+            RosterKind<J, A, U> kind, List<U> rows, SyncState state) throws ApiException, InterruptedException {
+        SyncModels.UpsertResult<A> response = kind.upsert(_client, state.getInstallationId(), rows);
+        Map<String, SyncModels.UpsertRowResult<A>> byRow = new HashMap<>();
+        for (SyncModels.UpsertRowResult<A> r : response.rows) {
+            byRow.put(r.clientRowId, r);
+        }
+        List<SyncModels.UpsertRowResult<A>> results = new ArrayList<>();
+        for (U row : rows) {
+            results.add(byRow.get(row.clientRowId));
+        }
+        return results;
+    }
+
+    /** Send some of the rows again and put their new results in place. */
+    private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> void resend(RosterKind<J, A, U> kind,
+            List<U> rows, List<Integer> which, List<SyncModels.UpsertRowResult<A>> results, SyncState state)
+            throws ApiException, InterruptedException {
+        if (which.isEmpty()) {
+            return;
+        }
+        List<U> again = new ArrayList<>();
+        for (int i : which) {
+            U row = rows.get(i);
+            row.clientRowId = Integer.toString(again.size());
+            again.add(row);
+        }
+        List<SyncModels.UpsertRowResult<A>> second = upsert(kind, again, state);
+        for (int k = 0; k < which.size(); k++) {
+            results.set(which.get(k), second.get(k));
+        }
+    }
+
+    /** @return the rows refused because another item holds their road number or external ID */
+    private static <A> List<Integer> blocked(List<SyncModels.UpsertRowResult<A>> results,
+            @CheckForNull List<Integer> among) {
+        List<Integer> out = new ArrayList<>();
+        for (int i = 0; i < results.size(); i++) {
+            SyncModels.UpsertRowResult<A> r = results.get(i);
+            String code = r == null || r.error == null ? null : r.error.code;
+            if ((among == null || among.contains(i)) && !succeeded(r)
+                    && (ROAD_NUMBER_IN_USE.equals(code) || LINK_MISMATCH.equals(code))) {
+                out.add(i);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * @return the blocked rows held up only by other blocked rows: each one's road number or
+     *         external ID is what RailOps still has for another of them
+     */
+    private static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> List<Integer> swapping(
+            RosterKind<J, A, U> kind, List<ItemPlan<J, A, U>> plans, List<U> rows, List<Integer> blocked) {
+        List<Integer> members = new ArrayList<>(blocked);
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Iterator<Integer> it = members.iterator(); it.hasNext();) {
+                int i = it.next();
+                U row = rows.get(i);
+                boolean heldByMember = false;
+                for (int j : members) {
+                    if (i == j) {
+                        continue;
+                    }
+                    ItemPlan<J, A, U> other = plans.get(j);
+                    String otherRoad = kind.getRoad().readApi(other.api);
+                    String otherNumber = kind.getNumber().readApi(other.api);
+                    String otherLink = other.tracked.getLinkedAs() != null ? other.tracked.getLinkedAs()
+                            : other.tracked.getExternalId();
+                    if ((Objects.equals(row.railroadId, otherRoad) && Objects.equals(row.roadNumber, otherNumber))
+                            || Objects.equals(row.externalId, otherLink)) {
+                        heldByMember = true;
+                        break;
+                    }
+                }
+                if (!heldByMember) {
+                    it.remove();
+                    changed = true;
+                }
+            }
+        }
+        return members;
+    }
+
+    private static boolean succeeded(@CheckForNull SyncModels.UpsertRowResult<?> r) {
+        return r != null && r.outcome != RowOutcome.FAILED && r.outcome != RowOutcome.UNKNOWN;
+    }
+
+    /** Remove the links of items deleted in JMRI and stop tracking them. RailOps keeps the items. */
+    private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> void unlinkRemoved(RosterKind<J, A, U> kind,
+            SyncState state, Result result) throws ApiException, IOException, InterruptedException {
+        Map<String, TrackedItem> tracked = state.getTracked(kind.getType());
+        Set<String> removed = new HashSet<>();
+        tracked.forEach((id, t) -> {
+            if (t.isRemovedInJmri()) {
+                removed.add(id);
+            }
+        });
+        if (removed.isEmpty()) {
+            return;
+        }
+        for (SyncModels.Link link : _client.getAllLinks(state.getInstallationId(), kind.getType())) {
+            if (removed.contains(link.entityId)) {
+                _client.deleteLink(link.id);
+            }
+        }
+        for (String id : removed) {
+            tracked.remove(id);
+            dropOpenConflicts(state, id);
+            result._unlinked++;
+        }
+        _store.save();
     }
 
     // ---- merge ----
@@ -493,6 +692,9 @@ public final class SyncEngine {
             FieldPlan<J, A, U> p = new FieldPlan<>(f);
             plan.fields.add(p);
             p.railOps = f.readApi(a);
+            if (t.isParked() && f.isIdentity() && t.getShadow().containsKey(f.getName())) {
+                p.railOps = t.getShadow().get(f.getName()); // RailOps has a temporary number
+            }
             String jmriValue = local.values.get(f);
             try {
                 p.jmriApi = f.toApi(jmriValue, ctx);
@@ -611,7 +813,11 @@ public final class SyncEngine {
         }
         if (!values.isEmpty()) {
             try {
-                kind.write(_roster, plan.item, values);
+                if (_tracker != null) {
+                    _tracker.engineWrite(plan.item, () -> kind.write(_roster, plan.item, values));
+                } else {
+                    kind.write(_roster, plan.item, values);
+                }
             } catch (OperationsRoster.RenumberCollisionException e) {
                 plan.failed = true;
                 plan.tracked.setProblem(Bundle.getMessage("ReconcileHeldJmriTaken", e.getId()));
@@ -698,9 +904,7 @@ public final class SyncEngine {
             return;
         }
         // JMRI was written: keep what now agrees, and send the rest again next time
-        boolean pending = relinkNeeded(plan);
         finish(kind, plan, plan.api, false, state, result);
-        plan.tracked.setLinkPending(pending);
         String message = r == null ? Bundle.getMessage("ReconcileNoResult")
                 : r.error == null ? String.valueOf(r.outcome)
                 : r.error.name != null ? r.error.name : r.error.code;
@@ -742,6 +946,9 @@ public final class SyncEngine {
             if (p.writesRailOps() && !pushed) {
                 continue;
             }
+            if (p.field.isIdentity() && t.isParked() && !pushed) {
+                continue; // RailOps has a temporary number, not an agreed one
+            }
             t.getShadow().put(name, p.field.readApi(after));
             ConflictRecord open = openConflict(state, plan.id, name);
             if (open != null) {
@@ -755,11 +962,12 @@ public final class SyncEngine {
                 result._conflicts++;
             }
         }
-        if (plan.externalId != null) {
-            t.setExternalId(plan.externalId);
-        }
         if (pushed) {
-            t.setLinkPending(false);
+            t.setExternalId(plan.externalId);
+            t.linkConfirmed();
+            t.setParked(false);
+        } else if (plan.externalId != null) {
+            t.renumbered(plan.externalId);
         }
         t.setRecheck(false);
         t.setProblem(held.isEmpty() ? null : String.join(" ", held));
@@ -834,7 +1042,8 @@ public final class SyncEngine {
     /**
      * The user's choice for an open conflict. The shadow is set to the losing side's value, so
      * the next run sees only the winning side as changed and copies it across. The resolved
-     * conflict is sent to RailOps on the next run.
+     * conflict is sent to RailOps on the next run. Waits for a running sync, so call it off the
+     * EDT (a run writes to JMRI on the EDT while it holds the lock).
      *
      * @param conflictId the conflict
      * @param side       the side to keep
@@ -844,6 +1053,16 @@ public final class SyncEngine {
         if (side != WinningSide.RAILOPS && side != WinningSide.EXTERNAL) {
             throw new IllegalArgumentException("choose RailOps or JMRI: " + side);
         }
+        ReentrantLock lock = _store.getRunLock();
+        lock.lock();
+        try {
+            resolveLocked(conflictId, side);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void resolveLocked(String conflictId, WinningSide side) throws IOException {
         SyncState state = _store.getState();
         ConflictRecord c = state.getConflicts().stream().filter(x -> x.getId().equals(conflictId) && x.isOpen())
                 .findFirst().orElseThrow(() -> new IllegalArgumentException("no open conflict " + conflictId));
@@ -914,7 +1133,7 @@ public final class SyncEngine {
 
     /**
      * Settle an item RailOps deleted: delete it in JMRI too, or keep it there unlinked. Either
-     * way the link is removed, so the item is no longer synced.
+     * way the link is removed, so the item is no longer synced. Call it off the EDT.
      *
      * @param type         {@link EntityType#CAR} or {@link EntityType#LOCOMOTIVE}
      * @param railOpsId    the deleted item
@@ -924,6 +1143,17 @@ public final class SyncEngine {
      * @throws InterruptedException if interrupted
      */
     public void settleDeleted(EntityType type, String railOpsId, boolean deleteInJmri)
+            throws ApiException, IOException, InterruptedException {
+        ReentrantLock lock = _store.getRunLock();
+        lock.lockInterruptibly();
+        try {
+            settleLocked(type, railOpsId, deleteInJmri);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void settleLocked(EntityType type, String railOpsId, boolean deleteInJmri)
             throws ApiException, IOException, InterruptedException {
         SyncState state = _store.getState();
         TrackedItem t = state.getTracked(type).get(railOpsId);

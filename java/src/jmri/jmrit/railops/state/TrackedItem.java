@@ -2,9 +2,11 @@ package jmri.jmrit.railops.state;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.annotation.CheckForNull;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
@@ -27,10 +29,14 @@ public class TrackedItem {
     private boolean missingInJmri;
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String problem;
-    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
-    private boolean linkPending;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String linkedAs;
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean recheck;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean removedInJmri;
+    @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+    private boolean parked;
 
     public TrackedItem() {
     }
@@ -98,12 +104,49 @@ public class TrackedItem {
     /**
      * @return true when JMRI renumbered the item but RailOps' link still has the old ID
      */
+    @JsonIgnore
     public boolean isLinkPending() {
-        return linkPending;
+        return linkedAs != null;
     }
 
-    public void setLinkPending(boolean linkPending) {
-        this.linkPending = linkPending;
+    /**
+     * @return the external ID RailOps' link still has, when it differs from
+     *         {@link #getExternalId()}; otherwise null
+     */
+    @CheckForNull
+    public String getLinkedAs() {
+        return linkedAs;
+    }
+
+    public void setLinkedAs(@CheckForNull String linkedAs) {
+        this.linkedAs = linkedAs;
+    }
+
+    /**
+     * Follow a JMRI renumber that RailOps' link does not have yet. The first old ID is kept as
+     * the one RailOps knows, so a chain of renumbers (or a swap through a spare number) still
+     * ends at the right link; renumbering back to it clears the pending link.
+     *
+     * @param newId the item's new JMRI ID
+     */
+    public void renumbered(String newId) {
+        if (Objects.equals(newId, externalId)) {
+            return;
+        }
+        if (linkedAs == null) {
+            linkedAs = externalId;
+        }
+        externalId = newId;
+        if (newId.equals(linkedAs)) {
+            linkedAs = null;
+        }
+    }
+
+    /**
+     * RailOps' link now has {@link #getExternalId()}.
+     */
+    public void linkConfirmed() {
+        linkedAs = null;
     }
 
     /**
@@ -116,5 +159,29 @@ public class TrackedItem {
 
     public void setRecheck(boolean recheck) {
         this.recheck = recheck;
+    }
+
+    /**
+     * @return true when the item was deleted in JMRI while the add-on was watching; the next
+     *         sync removes the link and stops tracking it
+     */
+    public boolean isRemovedInJmri() {
+        return removedInJmri;
+    }
+
+    public void setRemovedInJmri(boolean removedInJmri) {
+        this.removedInJmri = removedInJmri;
+    }
+
+    /**
+     * @return true when RailOps has the item under a temporary road number, part of swapping
+     *         road numbers between items; the next sync sends the real one
+     */
+    public boolean isParked() {
+        return parked;
+    }
+
+    public void setParked(boolean parked) {
+        this.parked = parked;
     }
 }

@@ -6,13 +6,18 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
+import jmri.InstanceManager;
 import jmri.jmrit.operations.OperationsTestCase;
 import jmri.jmrit.operations.rollingstock.cars.Car;
+import jmri.jmrit.operations.rollingstock.cars.CarManager;
 import jmri.jmrit.operations.rollingstock.engines.Engine;
+import jmri.jmrit.operations.rollingstock.engines.EngineManager;
 import jmri.jmrit.railops.api.ApiException;
 import jmri.jmrit.railops.api.ApiUnavailableException;
 import jmri.jmrit.railops.api.CursorExpiredException;
@@ -30,7 +35,10 @@ import jmri.jmrit.railops.state.SyncState;
 import jmri.jmrit.railops.state.SyncStateStore;
 import jmri.jmrit.railops.state.TrackedItem;
 import jmri.util.JUnitAppender;
+import jmri.util.JUnitUtil;
+import jmri.util.ThreadingUtil;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +62,7 @@ public class SyncEngineTest extends OperationsTestCase {
         final List<String> fetched = new ArrayList<>();
         final List<String> deletedLinks = new ArrayList<>();
         final Map<String, String> failRows = new HashMap<>();
+        int carBatches;
         long head = 100;
         long sequence = 100;
         boolean expired;
@@ -136,20 +145,48 @@ public class SyncEngineTest extends OperationsTestCase {
         public SyncModels.UpsertResult<RosterModels.Car> upsertCars(String installationId,
                 List<SyncRequests.CarUpsertRow> rows) {
             carRows.addAll(rows);
+            carBatches++;
             SyncModels.UpsertResult<RosterModels.Car> result = new SyncModels.UpsertResult<>();
+            // like SyncRowResolver: every row is checked against the state before the batch
+            Map<String, String> holders = new HashMap<>();
+            cars.values().forEach(c -> holders.put(c.railroad.id + "/" + c.roadNumber, c.id));
+            Set<String> claimed = new HashSet<>();
+            List<String> refused = new ArrayList<>();
             for (SyncRequests.CarUpsertRow row : rows) {
+                String code = failRows.get(row.id);
+                SyncModels.Link byExternal = carLink(row.externalId);
+                String key = row.railroadId + "/" + row.roadNumber;
+                String holder = holders.get(key);
+                if (code == null && byExternal != null && !byExternal.entityId.equals(row.id)) {
+                    code = "Sync.RowLinkMismatch";
+                } else if (code == null && ((holder != null && !holder.equals(row.id)) || !claimed.add(key))) {
+                    code = "Sync.RowRoadNumberInUse";
+                }
+                refused.add(code);
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                SyncRequests.CarUpsertRow row = rows.get(i);
                 SyncModels.UpsertRowResult<RosterModels.Car> r = new SyncModels.UpsertRowResult<>();
                 r.clientRowId = row.clientRowId;
                 r.id = row.id;
-                if (failRows.containsKey(row.id)) {
+                if (refused.get(i) != null) {
                     r.outcome = RowOutcome.FAILED;
                     r.error = new SyncModels.RowError();
-                    r.error.code = failRows.get(row.id);
+                    r.error.code = refused.get(i);
                     r.error.name = "failed: " + r.error.code;
                     result.rows.add(r);
                     continue;
                 }
                 RosterModels.Car car = cars.get(row.id);
+                car.railroad = railroads.stream().filter(x -> x.id.equals(row.railroadId)).findFirst().orElseThrow();
+                car.roadNumber = row.roadNumber;
+                SyncModels.Link own = links.stream().filter(l -> l.entityType == EntityType.CAR && l.entityId.equals(row.id))
+                        .findFirst().orElse(null);
+                if (own != null) {
+                    own.externalId = row.externalId;
+                } else {
+                    links.add(link("car-link-" + row.id, EntityType.CAR, row.externalId, row.id, true));
+                }
                 if (row.carTypeId.isSet()) {
                     car.carType = carTypes.stream().filter(t -> t.id.equals(row.carTypeId.getValue())).findFirst().orElseThrow();
                 }
@@ -191,6 +228,11 @@ public class SyncEngineTest extends OperationsTestCase {
                 result.rows.add(r);
             }
             return result;
+        }
+
+        SyncModels.Link carLink(String externalId) {
+            return links.stream().filter(l -> l.entityType == EntityType.CAR && l.externalId.equals(externalId))
+                    .findFirst().orElse(null);
         }
 
         @Override
@@ -244,6 +286,7 @@ public class SyncEngineTest extends OperationsTestCase {
     private RosterModels.CarType boxcar;
     private RosterModels.CarType gondola;
     private RosterModels.LocomotiveModel mv1;
+    private ChangeTracker tracker;
 
     // ---- pull and push ----
 
@@ -552,13 +595,13 @@ public class SyncEngineTest extends OperationsTestCase {
     public void failedRowIsSentAgainNextRun() throws Exception {
         Car c = linkedCar("car-1", "1", 40, "Red");
         c.setLength("44");
-        api.failRows.put("car-1", "Sync.RowRoadNumberInUse");
+        api.failRows.put("car-1", "Sync.RowInvalidRailroad");
 
         SyncEngine.Result result = engine(false).run();
 
         assertEquals(1, result.getFailed());
         assertEquals("40", shadow("car-1").get("length"));
-        assertTrue(tracked("car-1").getProblem().contains("Sync.RowRoadNumberInUse"));
+        assertTrue(tracked("car-1").getProblem().contains("Sync.RowInvalidRailroad"));
 
         api.failRows.clear();
         engine(false).run();
@@ -618,6 +661,158 @@ public class SyncEngineTest extends OperationsTestCase {
         assertThrows(java.io.IOException.class, () -> engine(false).run());
     }
 
+    // ---- JMRI renumbers and deletes ----
+
+    @Test
+    public void jmriRenumberSeenLiveIsSentWithTheNewExternalId() throws Exception {
+        Car c = linkedCar("car-1", "1", 40, "Red");
+        api.links.add(link("L1", EntityType.CAR, "MVL1", "car-1", true));
+        track();
+
+        ThreadingUtil.runOnGUI(() -> c.setNumber("5"));
+
+        assertEquals("MVL5", tracked("car-1").getExternalId(), "applied at once, no sync running");
+        assertEquals("MVL1", tracked("car-1").getLinkedAs());
+
+        engine(false).run();
+
+        SyncRequests.CarUpsertRow row = api.carRows.get(0);
+        assertEquals("MVL5", row.externalId);
+        assertEquals("5", row.roadNumber);
+        assertEquals("5", api.cars.get("car-1").roadNumber);
+        assertEquals("MVL5", api.carLink("MVL5") == null ? null : api.carLink("MVL5").externalId);
+        assertFalse(tracked("car-1").isLinkPending());
+        assertEquals("5", shadow("car-1").get("number"));
+    }
+
+    @Test
+    public void jmriDeleteUnlinksAndRailOpsKeepsTheItem() throws Exception {
+        Car c = linkedCar("car-1", "1", 40, "Red");
+        linkedCar("car-2", "2", 40, "Red");
+        api.links.add(link("L1", EntityType.CAR, "MVL1", "car-1", true));
+        api.links.add(link("L2", EntityType.CAR, "MVL2", "car-2", true));
+        track();
+
+        roster.deleteCar(c);
+        JUnitUtil.waitFor(() -> tracked("car-1").isRemovedInJmri(), "the delete is seen");
+
+        SyncEngine.Result result = engine(false).run();
+
+        assertEquals(1, result.getUnlinked());
+        assertNull(tracked("car-1"));
+        assertEquals(List.of("L1"), api.deletedLinks);
+        assertTrue(api.cars.containsKey("car-1"), "RailOps is never told to delete");
+        assertNotNull(tracked("car-2"));
+    }
+
+    @Test
+    public void swappedRoadNumbersGoThroughTemporaryNumbers() throws Exception {
+        Car one = linkedCar("car-1", "1", 40, "Red");
+        Car two = linkedCar("car-2", "2", 40, "Red");
+        api.links.add(link("L1", EntityType.CAR, "MVL1", "car-1", true));
+        api.links.add(link("L2", EntityType.CAR, "MVL2", "car-2", true));
+        track();
+
+        // JMRI needs a spare number to swap, too
+        ThreadingUtil.runOnGUI(() -> {
+            one.setNumber("99");
+            two.setNumber("1");
+            one.setNumber("2");
+        });
+        assertEquals("MVL2", tracked("car-1").getExternalId());
+        assertEquals("MVL1", tracked("car-2").getExternalId());
+
+        SyncEngine.Result result = engine(false).run();
+
+        assertEquals("2", api.cars.get("car-1").roadNumber);
+        assertEquals("1", api.cars.get("car-2").roadNumber);
+        assertEquals("car-1", api.carLink("MVL2").entityId);
+        assertEquals("car-2", api.carLink("MVL1").entityId);
+        assertEquals(4, api.carBatches, "sent, sent again, parked, sent");
+        assertTrue(api.carRows.stream().anyMatch(r -> r.roadNumber.startsWith(SyncEngine.PARKED_PREFIX)));
+        for (String id : List.of("car-1", "car-2")) {
+            assertFalse(tracked(id).isParked());
+            assertFalse(tracked(id).isLinkPending());
+            assertNull(tracked(id).getProblem());
+        }
+        assertEquals(0, result.getFailed());
+        assertEquals("2", one.getNumber(), "JMRI is not renumbered back");
+    }
+
+    @Test
+    public void chainOfRenumbersIsSentAgainWithoutParking() throws Exception {
+        Car one = linkedCar("car-1", "1", 40, "Red");
+        Car two = linkedCar("car-2", "2", 40, "Red");
+        api.links.add(link("L1", EntityType.CAR, "MVL1", "car-1", true));
+        api.links.add(link("L2", EntityType.CAR, "MVL2", "car-2", true));
+        track();
+
+        ThreadingUtil.runOnGUI(() -> {
+            two.setNumber("3");
+            one.setNumber("2");
+        });
+        engine(false).run();
+
+        assertEquals("2", api.cars.get("car-1").roadNumber);
+        assertEquals("3", api.cars.get("car-2").roadNumber);
+        assertEquals(2, api.carBatches);
+        assertTrue(api.carRows.stream().noneMatch(r -> r.roadNumber.startsWith(SyncEngine.PARKED_PREFIX)));
+    }
+
+    @Test
+    public void numberHeldByAnUnlinkedItemIsAProblemNotASwap() throws Exception {
+        Car c = linkedCar("car-1", "1", 40, "Red");
+        RosterModels.Car other = new RosterModels.Car();
+        other.id = "car-9";
+        other.railroad = mvl;
+        other.roadNumber = "5";
+        api.cars.put("car-9", other);
+        track();
+
+        ThreadingUtil.runOnGUI(() -> c.setNumber("5"));
+        SyncEngine.Result result = engine(false).run();
+
+        assertEquals(1, result.getFailed());
+        assertEquals("1", api.cars.get("car-1").roadNumber);
+        assertTrue(tracked("car-1").isLinkPending());
+        assertFalse(tracked("car-1").isParked());
+        assertEquals("1", shadow("car-1").get("number"), "not agreed until RailOps takes it");
+    }
+
+    @Test
+    public void parkedItemGetsItsRealNumberNextRun() throws Exception {
+        Car c = linkedCar("car-1", "1", 40, "Red");
+        TrackedItem t = tracked("car-1");
+        // a swap that stopped after parking
+        ThreadingUtil.runOnGUI(() -> c.setNumber("2"));
+        t.renumbered("MVL2");
+        t.setLinkedAs(SyncEngine.PARKED_PREFIX + "car-1");
+        t.setParked(true);
+        api.cars.get("car-1").roadNumber = SyncEngine.PARKED_PREFIX + "car-1";
+        api.change(EntityType.CAR, "car-1", ChangeKind.UPDATED);
+
+        engine(false).run();
+
+        assertEquals("2", c.getNumber(), "the temporary number never reaches JMRI");
+        assertEquals("2", api.cars.get("car-1").roadNumber);
+        assertFalse(tracked("car-1").isParked());
+        assertEquals("2", shadow("car-1").get("number"));
+    }
+
+    @Test
+    public void renumberByTheEngineIsNotQueued() throws Exception {
+        linkedCar("car-1", "1", 40, "Red");
+        track();
+        api.cars.get("car-1").roadNumber = "11";
+        api.change(EntityType.CAR, "car-1", ChangeKind.UPDATED);
+
+        engine(false).run();
+
+        assertFalse(tracker.hasPending());
+        assertEquals("MVL11", tracked("car-1").getExternalId());
+        assertFalse(tracked("car-1").isLinkPending());
+    }
+
     // ---- fixtures ----
 
     @BeforeEach
@@ -650,8 +845,24 @@ public class SyncEngineTest extends OperationsTestCase {
         }
     }
 
+    @AfterEach
+    @Override
+    public void tearDown() {
+        if (tracker != null) {
+            tracker.dispose();
+        }
+        super.tearDown();
+    }
+
+    private ChangeTracker track() {
+        tracker = new ChangeTracker(InstanceManager.getDefault(CarManager.class),
+                InstanceManager.getDefault(EngineManager.class), store);
+        tracker.start();
+        return tracker;
+    }
+
     private SyncEngine engine(boolean commentSync) {
-        return new SyncEngine(api, roster, store, commentSync,
+        return new SyncEngine(api, roster, store, commentSync, tracker,
                 Clock.fixed(Instant.parse("2026-11-12T10:00:00Z"), ZoneOffset.UTC));
     }
 

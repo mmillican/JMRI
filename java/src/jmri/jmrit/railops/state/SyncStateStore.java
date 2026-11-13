@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Loads and saves {@link SyncState} at {@code <profile>/railops/sync-state.json}.
@@ -29,6 +30,7 @@ public class SyncStateStore implements InstanceManagerAutoDefault {
 
     private final ObjectMapper _mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private SyncState _state;
+    private final ReentrantLock _runLock = new ReentrantLock();
 
     public static SyncStateStore getDefault() {
         return InstanceManager.getDefault(SyncStateStore.class);
@@ -54,6 +56,17 @@ public class SyncStateStore implements InstanceManagerAutoDefault {
      */
     public synchronized void save() throws IOException {
         write(getState());
+    }
+
+    /**
+     * Held by whatever changes linked items: a sync run, the reconcile window's apply, and the
+     * change tracker. Anything that reads or writes tracked items from more than one step takes
+     * it, so they never interleave.
+     *
+     * @return this profile's lock
+     */
+    public ReentrantLock getRunLock() {
+        return _runLock;
     }
 
     public Path getFilePath() {

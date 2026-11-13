@@ -10,6 +10,7 @@ import jmri.jmrit.railops.config.RailOpsXml;
 import jmri.jmrit.railops.config.SyncSettings;
 import jmri.jmrit.railops.api.ApiException;
 import jmri.jmrit.railops.api.RailOpsClient;
+import jmri.jmrit.railops.engine.ChangeTracker;
 import jmri.jmrit.railops.engine.SyncEngine;
 import jmri.jmrit.railops.jmri.OperationsRoster;
 import jmri.jmrit.railops.state.SyncStateStore;
@@ -77,6 +78,8 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         super();
 
         InstanceManager.getDefault(RailOpsXml.class);
+        // TODO step 9: start the tracker with JMRI, not with this window
+        ChangeTracker.getDefault();
 
         setSize(new Dimension(Control.panelWidth700, Control.panelHeight400));
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
@@ -174,7 +177,7 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         refreshConfigWarning();
         setStatus(Bundle.getMessage("SyncRunning"));
         SyncEngine engine = new SyncEngine(RailOpsClient.fromSettings(), new OperationsRoster(),
-                SyncStateStore.getDefault(), SyncSettings.getDefault().isCommentSync());
+                SyncStateStore.getDefault(), SyncSettings.getDefault().isCommentSync(), ChangeTracker.getDefault());
         new SwingWorker<SyncEngine.Result, Void>() {
             @Override
             protected SyncEngine.Result doInBackground() throws Exception {
