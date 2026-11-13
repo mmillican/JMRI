@@ -21,6 +21,7 @@ import jmri.jmrit.railops.api.model.SyncModels;
 import jmri.jmrit.railops.api.model.SyncRequests;
 import jmri.jmrit.railops.fields.CarFields;
 import jmri.jmrit.railops.fields.EngineFields;
+import jmri.jmrit.railops.fields.Fingerprint;
 import jmri.jmrit.railops.jmri.OperationsRoster;
 import jmri.jmrit.railops.state.SyncState;
 import jmri.jmrit.railops.state.SyncStateStore;
@@ -297,6 +298,54 @@ public class ReconcilerTest extends OperationsTestCase {
         assertTrue(railOps.getNotes().get(0).contains("OLD1"));
         assertEquals(List.of(ReconcileItem.Action.SKIP), railOps.getAllowedActions());
         assertThrows(IllegalArgumentException.class, () -> railOps.setAction(ReconcileItem.Action.CREATE_IN_JMRI));
+    }
+
+    @Test
+    public void renumberWhileNotRunningIsOfferedAsAMatch() throws Exception {
+        Car c = roster.createCar("MVL", "7");
+        c.setTypeName("Boxcar");
+        c.setLength("40");
+        c.setColorName("Red");
+        api.cars.add(car("car-1", "1", 40, "Red"));
+        SyncModels.Link old = link("L1", EntityType.CAR, "MVL1", "car-1", true);
+        old.externalFingerprint = Fingerprint.of(roster.readCar(c));
+        api.links.add(old);
+        store.getState().getCars().put("car-1", new TrackedItem("MVL1", Map.of("number", "1")));
+
+        Reconciler.Plan plan = reconciler.load();
+
+        assertEquals(1, plan.getCars().size(), "one pair, not a JMRI-only and a RailOps-only item");
+        ReconcileItem<Car, RosterModels.Car, SyncRequests.CarUpsertRow> item = plan.getCars().get(0);
+        assertEquals(ReconcileItem.Status.MATCH, item.getStatus());
+        assertEquals(ReconcileItem.Action.MATCH, item.getAction());
+        assertTrue(item.getNotes().get(0).contains("MVL1"), item.getNotes().toString());
+
+        reconciler.apply(plan, progress(false));
+
+        SyncRequests.CarUpsertRow row = api.carBatches.get(0).get(0);
+        assertEquals("car-1", row.id);
+        assertEquals("MVL7", row.externalId);
+        assertEquals("7", row.roadNumber, "RailOps takes JMRI's new number");
+        assertEquals("MVL7", store.getState().getCars().get("car-1").getExternalId());
+        assertEquals("7", c.getNumber());
+    }
+
+    @Test
+    public void identicalCarsAreNotGuessed() throws Exception {
+        for (String n : List.of("7", "8")) {
+            Car c = roster.createCar("MVL", n);
+            c.setTypeName("Boxcar");
+            c.setLength("40");
+        }
+        api.cars.add(car("car-1", "1", 40, null));
+        SyncModels.Link old = link("L1", EntityType.CAR, "MVL1", "car-1", true);
+        old.externalFingerprint = Fingerprint.of(roster.readCar(roster.findCar("MVL", "7")));
+        api.links.add(old);
+
+        Reconciler.Plan plan = reconciler.load();
+
+        assertEquals(3, plan.getCars().size());
+        assertTrue(plan.getCars().stream().noneMatch(i -> i.getStatus() == ReconcileItem.Status.MATCH));
     }
 
     @Test

@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 
 import javax.annotation.CheckForNull;
@@ -194,6 +195,16 @@ public final class Reconciler {
      * @throws InterruptedException if interrupted
      */
     public Plan load() throws ApiException, IOException, InterruptedException {
+        ReentrantLock lock = _store.getRunLock();
+        lock.lockInterruptibly();
+        try {
+            return loadLocked();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Plan loadLocked() throws ApiException, IOException, InterruptedException {
         SyncModels.Handshake h = _client.handshake();
         if (!h.compatible) {
             throw new IOException(Bundle.getMessage("TestConnectionIncompatible",
@@ -261,6 +272,7 @@ public final class Reconciler {
         }
         Set<String> jmriIds = new HashSet<>();
         jmriItems.forEach(j -> jmriIds.add(j.id));
+        Map<String, A> renumbered = renumbered(kind, jmriItems, apiById, links, linkByExternal, jmriIds, ctx);
 
         List<ReconcileItem<J, A, U>> items = new ArrayList<>();
         Set<String> paired = new HashSet<>();
@@ -279,7 +291,8 @@ public final class Reconciler {
                 items.add(item);
                 continue;
             }
-            items.add(classifyJmri(kind, j, apiByKey, linkByEntity, paired, ctx, mapper, commentSync));
+            items.add(classifyJmri(kind, j, renumbered.get(j.id), apiByKey, linkByEntity, paired, ctx, mapper,
+                    commentSync));
         }
         for (A a : apiItems) {
             String id = kind.apiId(a);
@@ -294,8 +307,9 @@ public final class Reconciler {
     }
 
     private static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> ReconcileItem<J, A, U> classifyJmri(
-            RosterKind<J, A, U> kind, JmriItem<J> j, Map<String, A> apiByKey, Map<String, SyncModels.Link> linkByEntity,
-            Set<String> paired, FieldContext ctx, LookupMapper mapper, boolean commentSync) {
+            RosterKind<J, A, U> kind, JmriItem<J> j, @CheckForNull A renumberedFrom, Map<String, A> apiByKey,
+            Map<String, SyncModels.Link> linkByEntity, Set<String> paired, FieldContext ctx, LookupMapper mapper,
+            boolean commentSync) {
         ReconcileItem<J, A, U> item = new ReconcileItem<>(ReconcileItem.Status.JMRI_ONLY, j.item, j.id, j.values,
                 Fingerprint.of(j.values), null, null, null);
         for (FieldSpec<J, A, U> f : kind.getFields()) {
@@ -313,11 +327,13 @@ public final class Reconciler {
         if (roadId == null || number == null) {
             return item; // held: the road is not mapped
         }
-        A a = apiByKey.get(key(roadId, number));
+        A a = renumberedFrom != null ? renumberedFrom : apiByKey.get(key(roadId, number));
         if (a != null) {
             String id = kind.apiId(a);
             SyncModels.Link other = linkByEntity.get(id);
-            if (other != null || paired.contains(id)) {
+            if (renumberedFrom != null) {
+                item.note(Bundle.getMessage("ReconcileNoteRenumbered", other.externalId));
+            } else if (other != null || paired.contains(id)) {
                 item.hold(Bundle.getMessage("ReconcileHeldKeyLinked", kind.apiLabel(a),
                         other == null ? "?" : other.externalId));
                 return item;
@@ -366,6 +382,62 @@ public final class Reconciler {
             item.hold(Bundle.getMessage("ReconcileHeldJmriTaken", RollingStock.createId(road, number)));
         }
         return item;
+    }
+
+    /**
+     * Pair renumbers made while the add-on was not running. A link whose JMRI item is gone is
+     * paired with an unlinked JMRI item that has the fingerprint the link recorded, when the
+     * pairing is unique; identical cars are told apart by road if that makes it unique. The pair
+     * is offered as a match, never applied without the user.
+     *
+     * @return RailOps items by the JMRI ID they pair with
+     */
+    static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> Map<String, A> renumbered(
+            RosterKind<J, A, U> kind, List<JmriItem<J>> jmriItems, Map<String, A> apiById, List<SyncModels.Link> links,
+            Map<String, SyncModels.Link> linkByExternal, Set<String> jmriIds, FieldContext ctx) {
+        Map<String, List<A>> gone = new HashMap<>();
+        for (SyncModels.Link l : links) {
+            A a = l.entityType == kind.getType() && l.externalId != null && l.externalFingerprint != null
+                    && !jmriIds.contains(l.externalId) ? apiById.get(l.entityId) : null;
+            if (a != null) {
+                gone.computeIfAbsent(l.externalFingerprint, k -> new ArrayList<>()).add(a);
+            }
+        }
+        Map<String, A> pairs = new HashMap<>();
+        if (gone.isEmpty()) {
+            return pairs;
+        }
+        Map<String, List<JmriItem<J>>> unlinked = new HashMap<>();
+        for (JmriItem<J> j : jmriItems) {
+            if (!linkByExternal.containsKey(j.id)) {
+                unlinked.computeIfAbsent(Fingerprint.of(j.values), k -> new ArrayList<>()).add(j);
+            }
+        }
+        for (Map.Entry<String, List<A>> e : gone.entrySet()) {
+            List<JmriItem<J>> candidates = unlinked.getOrDefault(e.getKey(), List.of());
+            if (e.getValue().size() == 1 && candidates.size() == 1) {
+                pairs.put(candidates.get(0).id, e.getValue().get(0));
+                continue;
+            }
+            Map<String, List<A>> goneByRoad = new HashMap<>();
+            e.getValue().forEach(a -> goneByRoad.computeIfAbsent(kind.getRoad().readApi(a), k -> new ArrayList<>()).add(a));
+            Map<String, List<JmriItem<J>>> candidatesByRoad = new HashMap<>();
+            for (JmriItem<J> j : candidates) {
+                try {
+                    String road = kind.getRoad().toApi(j.values.get(kind.getRoad()), ctx);
+                    candidatesByRoad.computeIfAbsent(road, k -> new ArrayList<>()).add(j);
+                } catch (FieldValueException ex) {
+                    // road not mapped: cannot be told apart
+                }
+            }
+            goneByRoad.forEach((road, as) -> {
+                List<JmriItem<J>> js = candidatesByRoad.getOrDefault(road, List.of());
+                if (road != null && as.size() == 1 && js.size() == 1) {
+                    pairs.put(js.get(0).id, as.get(0));
+                }
+            });
+        }
+        return pairs;
     }
 
     /**
@@ -449,6 +521,16 @@ public final class Reconciler {
      * @throws InterruptedException if interrupted
      */
     public Result apply(Plan plan, Progress progress) throws ApiException, IOException, InterruptedException {
+        ReentrantLock lock = _store.getRunLock();
+        lock.lockInterruptibly();
+        try {
+            return applyLocked(plan, progress);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Result applyLocked(Plan plan, Progress progress) throws ApiException, IOException, InterruptedException {
         Result result = new Result();
         SyncState state = _store.getState();
         boolean done = apply(RosterKind.CARS, plan.getCars(), plan, state, progress, result)
