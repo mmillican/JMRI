@@ -82,7 +82,9 @@ public class RailOpsPreferencesPanelTest extends PreferencesPanelTestBase<RailOp
 
         assertEquals(ConnectionCheck.Status.MISSING_KEY, prefsPanel.getTestWorker().get().getStatus());
         JUnitUtil.waitFor(() -> prefsPanel.testConnectionButton.isEnabled(), "button re-enabled");
-        assertTrue(prefsPanel.testResultLabel.getText().contains("API key"), prefsPanel.testResultLabel.getText());
+        // the label is set on the EDT after the button, so wait for it too
+        JUnitUtil.waitFor(() -> prefsPanel.testResultLabel.getText().contains("API key"),
+                "result shown: " + prefsPanel.testResultLabel.getText());
     }
 
     @BeforeEach
