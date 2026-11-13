@@ -303,6 +303,40 @@ Steps 1 to 4 can land without any user-visible sync.
 5. Tests: `Merger` truth table, echo suppression, cursor only advancing after apply, retry of a
    dropped upsert response yielding `Unchanged`, 410 falling back to reconcile.
 
+   Done 2026-11-12: `engine/Merger`, `engine/SyncEngine`, `state/ConflictRecord`, and a Sync Now
+   button in the Sync window (the full window is step 9). Choices and findings:
+   - No separate push queue. Dirty items are worked out each run from JMRI's current values and
+     the shadows, which are already durable, so offline edits and a crash mid-run are both
+     covered. A failed row keeps its old shadow and is sent again next run; the problem is kept
+     on the tracked item for the Sync window.
+   - A run merges every linked item that is in the feed, is dirty in JMRI, or was marked for a
+     recheck, and fetches each of them, so a push always merges against RailOps' current values.
+     Our own upserts come back through the feed and merge as no-ops.
+   - JMRI is written before the upsert. A RailOps renumber renumbers JMRI, and the row carries the
+     new `externalId`, so the server repoints the link. If that row fails, the item is marked
+     `linkPending` and retried.
+   - A field with no agreed value (no shadow, from step 6's "left as is") that differs, and a
+     comment changed on both sides, open a conflict for the user. `resolveConflict` sets the
+     shadow to the losing value and marks the item for a recheck, so the next run copies the
+     winner across. An open conflict that the sides later agree on is dropped.
+   - Engine hp and length follow the decision under "Risks": RailOps values reach the JMRI model
+     only when every linked locomotive of that model agrees (engines waiting on that are merged
+     again when another engine of the model is); otherwise a `MODEL` conflict opens. When an
+     engine's model changes, its hp and length agree only if the new model already matches.
+   - Owner-resolved conflicts are sent with `winningSide`. Open conflicts stay local and are sent
+     once resolved (see "Backend gaps"). The last 500 sent conflicts are kept for display.
+   - Tombstones mark the item `deletedInRailOps`; `settleDeleted` unlinks it, optionally deleting
+     the JMRI item. `Sync.RowLinkedItemDeleted` does the same. Missing from a fetch with no
+     tombstone is reported, never treated as a delete.
+   - A 410 merges every linked item and sets the cursor to the handshake's `headSequence`. RailOps
+     items that are not linked are counted and left to the reconcile window.
+   - Lookups are fetched every run. A RailOps lookup with no JMRI link is registered and linked as
+     in step 6.
+   - Not done here: the swap through a temporary number (`Sync.RowRoadNumberInUse`) needs JMRI
+     renumbers, which step 8 tracks; a linked JMRI item that is gone is flagged `missingInJmri`
+     and kept linked for step 8's renumber check. Nothing stops Sync Now and the reconcile window
+     running at once until step 9's single executor. Not yet run against live data.
+
 ### 8. Live change tracking
 
 1. Listen to `CarManager` and `EngineManager` for adds and removes, and to each rolling stock for
@@ -374,9 +408,15 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
 
 - **Packaging location (decided 2026-11-12).** A new top-level `railops-addon/` folder holds the
   add-on JAR build. It sits outside the package but touches no upstream files.
-- **Engine hp and length live on the JMRI model.** Two RailOps locomotives of the same model with
-  different hp or length cannot both be represented in JMRI. Proposal: the JMRI model takes the
-  value from the most recently synced locomotive and the others log a conflict. Confirm.
+- **Engine hp and length live on the JMRI model (decided 2026-11-12).** RailOps keeps them per
+  locomotive; no backend change. Two RailOps locomotives of the same model with different values
+  cannot both be represented in JMRI, so step 7 applies:
+  - JMRI to RailOps: a change to a model's hp or length is sent to every linked engine of that
+    model.
+  - RailOps to JMRI: a value is written to the model only when every linked RailOps locomotive of
+    that model agrees. Otherwise the model is left as it is and a conflict is logged for each
+    locomotive that differs.
+  - First run (step 6) is unchanged: differing values are left alone with no shadow.
 - **Car `built` format (resolved 2026-11-12).** RailOps accepts `YYYY` and `MM/YYYY`; JMRI's
   documented forms are converted and anything else is held, not sent. See step 4.
 - **API key at rest.** The key sits in plain text in `railops.xml`, as it does today. Acceptable for
@@ -390,6 +430,10 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
     domain error (`{code, name}`) rather than problem details, and a duplicate name or reporting
     mark is a `400`, not a `409`. The add-on reads both shapes, but the error contract should be
     consistent.
+  - An open conflict (no `winningSide`) has no unambiguous place for the two values: the request
+    only has `winningValue` and `losingValue`, and resolving it later cannot change them. The
+    add-on keeps open conflicts local and sends them once resolved. Fix: add side-named values
+    (`railOpsValue`, `externalValue`), or let a resolution set the values.
 
 ## Out of scope
 
