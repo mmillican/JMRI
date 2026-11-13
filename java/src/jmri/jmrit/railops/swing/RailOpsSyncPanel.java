@@ -7,23 +7,35 @@ import jmri.jmrit.operations.setup.Control;
 import jmri.jmrit.railops.Bundle;
 import jmri.jmrit.railops.config.ApiSettings;
 import jmri.jmrit.railops.config.RailOpsXml;
+import jmri.jmrit.railops.config.SyncSettings;
+import jmri.jmrit.railops.api.ApiException;
+import jmri.jmrit.railops.api.RailOpsClient;
+import jmri.jmrit.railops.engine.SyncEngine;
+import jmri.jmrit.railops.jmri.OperationsRoster;
+import jmri.jmrit.railops.state.SyncStateStore;
+import jmri.util.swing.JmriJOptionPane;
 import jmri.util.swing.JmriPanel;
 import org.slf4j.LoggerFactory;
 
 import javax.annotation.Nonnull;
 import javax.swing.*;
+import javax.swing.text.StyleConstants;
 import java.awt.*;
 import java.beans.PropertyChangeEvent;
 import java.beans.PropertyChangeListener;
+import java.io.IOException;
+import java.text.DateFormat;
+import java.util.Date;
+import java.util.concurrent.ExecutionException;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * The RailOps Sync window.
  * <p>
- * Sync itself is being rebuilt against the RailOps sync API (see
- * {@code docs/plans/2026-11-12-railops-sync-addon-rewrite.md}). Until then this
- * window only shows the local roster counts.
+ * Roster counts, the mapping and reconcile windows, and Sync Now. The full Sync window
+ * (pending items, conflicts, schedule) is step 9 of
+ * {@code docs/plans/2026-11-12-railops-sync-addon-rewrite.md}.
  */
 public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListener {
     private final ApiUrlWarning _apiUrlWarning;
@@ -33,6 +45,9 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
     JButton openSettingsButton = new JButton(Bundle.getMessage("SettingsMenu"));
     JButton mapLookupsButton = new JButton(Bundle.getMessage("MappingOpen"));
     JButton reconcileButton = new JButton(Bundle.getMessage("ReconcileOpen"));
+    JButton syncNowButton = new JButton(Bundle.getMessage("SyncNow"));
+    private final WrappingText _syncStatus = new WrappingText(StyleConstants.ALIGN_CENTER);
+    private boolean _syncing;
 
     private final JLabel localLocomotiveCountLabel = new JLabel("0");
     private final JLabel localCarCountLabel = new JLabel("0");
@@ -63,7 +78,7 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
 
         InstanceManager.getDefault(RailOpsXml.class);
 
-        setSize(new Dimension(Control.panelWidth700, Control.panelHeight300));
+        setSize(new Dimension(Control.panelWidth700, Control.panelHeight400));
         setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
 
         _apiUrlWarning = new ApiUrlWarning();
@@ -77,9 +92,11 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         _configWarningPanel.add(openSettingsButton);
         add(_configWarningPanel);
 
-        var notAvailablePanel = new JPanel();
-        notAvailablePanel.add(new JLabel(Bundle.getMessage("SyncNotAvailable")));
-        add(notAvailablePanel);
+        var statusPanel = new JPanel();
+        statusPanel.setLayout(new BoxLayout(statusPanel, BoxLayout.X_AXIS));
+        statusPanel.setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 10));
+        statusPanel.add(_syncStatus);
+        add(statusPanel);
 
         JPanel panelCountSummary = new JPanel();
         panelCountSummary.setLayout(new GridBagLayout());
@@ -91,26 +108,48 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         UiHelper.addItemToGrid(panelCountSummary, new JLabel(Bundle.getMessage("SyncLocalRoster")), 0, 1);
         UiHelper.addItemToGrid(panelCountSummary, localLocomotiveCountLabel, 1, 1);
         UiHelper.addItemToGrid(panelCountSummary, localCarCountLabel, 2, 1);
+        UiHelper.addItemToGrid(panelCountSummary, refreshCountsButton, 3, 1);
 
         add(panelCountSummary);
 
-        JPanel panelActions = new JPanel();
-        panelActions.setLayout(new GridBagLayout());
+        // one row per action, in the order a new user takes them, each with a line saying what it does
+        JPanel panelActions = new JPanel(new GridBagLayout());
         panelActions.setBorder(BorderFactory.createTitledBorder(Bundle.getMessage("SyncActions")));
-        UiHelper.addItemToGrid(panelActions, refreshCountsButton, 0, 0);
-        UiHelper.addItemToGrid(panelActions, mapLookupsButton, 1, 0);
-        UiHelper.addItemToGrid(panelActions, reconcileButton, 2, 0);
+        addAction(panelActions, 0, mapLookupsButton, "MappingDescription");
+        addAction(panelActions, 1, reconcileButton, "ReconcileDescription");
+        addAction(panelActions, 2, syncNowButton, "SyncNowDescription");
         add(panelActions);
 
         openSettingsButton.addActionListener(ae -> new RailOpsSettingsAction().actionPerformed(ae));
         refreshCountsButton.addActionListener(ae -> refreshLocalRoster());
         mapLookupsButton.addActionListener(ae -> openMapping());
         reconcileButton.addActionListener(ae -> openReconcile());
+        syncNowButton.addActionListener(ae -> syncNow());
 
         refreshLocalRoster();
         refreshConfigWarning();
+        refreshSyncStatus();
 
         ApiSettings.getDefault().addPropertyChangeListener(this);
+    }
+
+    private static void addAction(JPanel panel, int row, JButton button, String descriptionKey) {
+        var c = new GridBagConstraints();
+        c.gridx = 0;
+        c.gridy = row;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(4, 8, 4, 12);
+        panel.add(button, c);
+
+        var description = new WrappingText(StyleConstants.ALIGN_LEFT);
+        description.setText(Bundle.getMessage(descriptionKey));
+        c = new GridBagConstraints();
+        c.gridx = 1;
+        c.gridy = row;
+        c.weightx = 1;
+        c.fill = GridBagConstraints.HORIZONTAL;
+        c.insets = new Insets(4, 0, 4, 8);
+        panel.add(description, c);
     }
 
     private void refreshConfigWarning() {
@@ -118,6 +157,67 @@ public class RailOpsSyncPanel extends JmriPanel implements PropertyChangeListene
         _configWarningPanel.setVisible(noKey);
         mapLookupsButton.setEnabled(!noKey);
         reconcileButton.setEnabled(!noKey);
+        syncNowButton.setEnabled(!noKey && !_syncing);
+    }
+
+    private void refreshSyncStatus() {
+        try {
+            boolean reconciled = SyncStateStore.getDefault().getState().getCursor() != null;
+            setStatus(Bundle.getMessage(reconciled ? "SyncReady" : "SyncNeverRun"));
+        } catch (IOException e) {
+            setStatus(Bundle.getMessage("SyncFailed", e.getMessage()));
+        }
+    }
+
+    private void syncNow() {
+        _syncing = true;
+        refreshConfigWarning();
+        setStatus(Bundle.getMessage("SyncRunning"));
+        SyncEngine engine = new SyncEngine(RailOpsClient.fromSettings(), new OperationsRoster(),
+                SyncStateStore.getDefault(), SyncSettings.getDefault().isCommentSync());
+        new SwingWorker<SyncEngine.Result, Void>() {
+            @Override
+            protected SyncEngine.Result doInBackground() throws Exception {
+                return engine.run();
+            }
+
+            @Override
+            protected void done() {
+                _syncing = false;
+                refreshConfigWarning();
+                refreshLocalRoster();
+                try {
+                    SyncEngine.Result result = get();
+                    setStatus(Bundle.getMessage("SyncFinished",
+                            DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date())) + " "
+                            + result.summary());
+                    if (!result.getProblems().isEmpty()) {
+                        JmriJOptionPane.showMessageDialog(RailOpsSyncPanel.this,
+                                SyncEngine.describe(result.getProblems()), Bundle.getMessage("SyncProblemsTitle"),
+                                JmriJOptionPane.WARNING_MESSAGE);
+                    }
+                } catch (ExecutionException e) {
+                    log.warn("RailOps sync failed", e.getCause());
+                    setStatus(Bundle.getMessage("SyncFailed", describe(e.getCause())));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }.execute();
+    }
+
+    private void setStatus(String text) {
+        _syncStatus.setText(text);
+    }
+
+    private static String describe(Throwable t) {
+        if (t instanceof ApiException && ((ApiException) t).getProblem() != null) {
+            String d = ((ApiException) t).getProblem().describe();
+            if (d != null) {
+                return d;
+            }
+        }
+        return t.getMessage() == null ? t.toString() : t.getMessage();
     }
 
     private void openMapping() {
