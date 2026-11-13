@@ -348,6 +348,44 @@ Steps 1 to 4 can land without any user-visible sync.
 5. Detect offline renumbers on startup (link whose `externalId` is gone plus an unlinked item with
    the same fingerprint) and send them to the reconcile screen.
 
+   Done 2026-11-12: `engine/ChangeTracker`, swap handling in `SyncEngine`, fingerprint pairing in
+   `Reconciler`. Choices and findings:
+   - JMRI renumbers in place: `RollingStockEditFrame.save` calls `setRoadName` then `setNumber` on
+     the same object, and each fires `id` with the old and new IDs (`Xml.ID`), plus
+     `rolling stock road` or `rolling stock number`. A delete (`deregister`, `deleteAll`) fires only
+     the manager's `RollingStockListLength`, with no item, so the tracker compares the objects it
+     watches with the manager's list once per burst of list events.
+   - Events are queued in order and applied under a run lock on `SyncStateStore` (sync runs, the
+     reconcile window and the tracker all take it). The tracker only `tryLock`s on the EDT and
+     retries a second later, because a run holds the lock while it writes to JMRI on the EDT.
+     `resolveConflict` and `settleDeleted` must be called off the EDT for the same reason.
+   - A renumber moves the tracked item to the new ID and records the ID RailOps' link still has
+     (`linkedAs`, which replaces `linkPending`), so a chain of renumbers or a swap through a spare
+     number ends at the right link. The next run sends the new `externalId` and number; the
+     separate `POST /api/sync/links` from design choice 6 is not needed, because the upsert row
+     repoints the link. Renumbers the engine itself makes are not queued.
+   - A linked item deleted in JMRI is marked, and the next run deletes its link and stops
+     tracking it. RailOps keeps the item. The summary counts them.
+   - Swaps: two rows that swap road numbers fail with `Sync.RowLinkMismatch` (each external ID is
+     still linked to the other item) or `Sync.RowRoadNumberInUse`. Refused rows are sent once more,
+     which settles a chain (A to B, B to C). Rows still blocked only by each other are moved to a
+     temporary road number and external ID (`railops-swap-<id>`), then sent again. The item is
+     marked `parked` before that call, so if the run stops halfway the next run treats RailOps'
+     road and number as unchanged and sends the real ones; the temporary number never reaches
+     JMRI. A number held by an unlinked RailOps item is reported, not parked.
+   - Offline renumbers: in the reconcile window, a link whose JMRI ID is gone is paired with an
+     unlinked JMRI item that has the fingerprint the link recorded. The pair is shown as a match
+     with a note and changes nothing until Apply; applying sends JMRI's new number to RailOps and
+     repoints the link. Identical cars (same fingerprint) are paired only if the road tells them
+     apart; otherwise nothing is guessed.
+   - Debounce: the tracker fires `SETTLED` after 30 s without changes to a synced field. Nothing
+     listens yet; step 9's scheduler starts a run on it. The tracker starts when the Sync window
+     opens (a TODO for step 9 to start it with JMRI), so a renumber made before that is an offline
+     one.
+   - Not handled: two items that swap numbers while the add-on is not running look like two
+     linked items whose values changed, not a renumber, and are merged as such. Not yet run against
+     live data.
+
 ### 9. Background service and Sync window
 
 1. Start `SyncService` from the existing `StartupActionFactory` registration (or a
@@ -423,7 +461,9 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
   a hobby desktop app, but note it in the user docs.
 - **JMRI threading for operations writes (resolved 2026-11-12).** `runOnLayout` delegates to
   `runOnGUI` in JMRI 5.x, so writes run on the EDT, where operations frames listen.
-- **Rolling stock property names** for renumber detection are unverified (step 8.1).
+- **Rolling stock property names (resolved 2026-11-12).** `id`, `rolling stock road` and
+  `rolling stock number` on the item for renumbers; the manager's `RollingStockListLength` for adds
+  and deletes. See step 8.
 - **Backend gaps to raise, not work around.** Anything found during steps 2 to 7 goes in a note to
   `services-v2`, per `CLAUDE.md`. So far:
   - `POST /api/car-types`, `/api/locomotive-models` and `/api/railroads` return `400` with a bare
