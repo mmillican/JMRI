@@ -1,5 +1,7 @@
 package jmri.jmrit.railops.state;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -11,7 +13,9 @@ import jmri.jmrit.railops.api.model.EntityType;
  * The add-on's per-profile sync state, stored as JSON by {@link SyncStateStore}.
  * <p>
  * Holds the installation ID, the change-feed cursor, and each linked car and locomotive
- * with its shadow values. Later steps add the push queue and unsent conflicts.
+ * with its shadow values, and the conflict log. There is no separate push queue: what is dirty
+ * is worked out from JMRI's current values and the shadows, which survive a crash or a long
+ * time offline.
  * Bump {@link #CURRENT_SCHEMA_VERSION} when a change cannot be read by older code.
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -25,6 +29,7 @@ public class SyncState {
     private Long reconcileSequence;
     private Map<String, TrackedItem> cars = new TreeMap<>();
     private Map<String, TrackedItem> locomotives = new TreeMap<>();
+    private List<ConflictRecord> conflicts = new ArrayList<>();
 
     public int getSchemaVersion() {
         return schemaVersion;
@@ -88,6 +93,17 @@ public class SyncState {
 
     public void setLocomotives(Map<String, TrackedItem> locomotives) {
         this.locomotives = locomotives == null ? new TreeMap<>() : new TreeMap<>(locomotives);
+    }
+
+    /**
+     * @return the conflict log, oldest first: open conflicts, and resolved ones kept for display
+     */
+    public List<ConflictRecord> getConflicts() {
+        return conflicts;
+    }
+
+    public void setConflicts(List<ConflictRecord> conflicts) {
+        this.conflicts = conflicts == null ? new ArrayList<>() : new ArrayList<>(conflicts);
     }
 
     /**

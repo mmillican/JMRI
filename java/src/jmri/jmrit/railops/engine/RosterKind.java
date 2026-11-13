@@ -2,9 +2,12 @@ package jmri.jmrit.railops.engine;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+
+import javax.annotation.CheckForNull;
 
 import jmri.jmrit.operations.rollingstock.RollingStock;
 import jmri.jmrit.operations.rollingstock.cars.Car;
@@ -48,6 +51,12 @@ public final class RosterKind<J extends RollingStock, A, U extends SyncRequests.
         List<A> list(RailOpsClient client) throws ApiException, InterruptedException;
     }
 
+    /** Fetches RailOps items by ID. */
+    @FunctionalInterface
+    public interface Fetch<A> {
+        SyncModels.FetchResult<A> fetch(RailOpsClient client, List<String> ids) throws ApiException, InterruptedException;
+    }
+
     /** Sends one upsert batch. */
     @FunctionalInterface
     public interface Upsert<A, U> {
@@ -56,51 +65,63 @@ public final class RosterKind<J extends RollingStock, A, U extends SyncRequests.
     }
 
     public static final RosterKind<Car, RosterModels.Car, SyncRequests.CarUpsertRow> CARS = new RosterKind<>(
-            EntityType.CAR, CarFields.ALL, CarFields.ROAD, CarFields.NUMBER, CarFields.TYPE,
+            EntityType.CAR, CarFields.ALL, CarFields.ROAD, CarFields.NUMBER, CarFields.TYPE, null,
             c -> c.id, c -> c.railroad, SyncRequests.CarUpsertRow::new,
-            OperationsRoster::getCars, OperationsRoster::readCar, OperationsRoster::createCar,
-            OperationsRoster::writeCar, RailOpsClient::getAllCars, RailOpsClient::upsertCars);
+            OperationsRoster::getCars, OperationsRoster::findCarById, OperationsRoster::readCar,
+            OperationsRoster::createCar, OperationsRoster::writeCar, OperationsRoster::deleteCar,
+            RailOpsClient::getAllCars, RailOpsClient::fetchCars, RailOpsClient::upsertCars);
 
     public static final RosterKind<Engine, RosterModels.Locomotive, SyncRequests.LocomotiveUpsertRow> LOCOMOTIVES =
             new RosterKind<>(
                     EntityType.LOCOMOTIVE, EngineFields.ALL, EngineFields.ROAD, EngineFields.NUMBER, EngineFields.MODEL,
-                    l -> l.id, l -> l.railroad, SyncRequests.LocomotiveUpsertRow::new,
-                    OperationsRoster::getEngines, OperationsRoster::readEngine, OperationsRoster::createEngine,
-                    OperationsRoster::writeEngine, RailOpsClient::getAllLocomotives, RailOpsClient::upsertLocomotives);
+                    EngineFields.MODEL, l -> l.id, l -> l.railroad, SyncRequests.LocomotiveUpsertRow::new,
+                    OperationsRoster::getEngines, OperationsRoster::findEngineById, OperationsRoster::readEngine,
+                    OperationsRoster::createEngine, OperationsRoster::writeEngine, OperationsRoster::deleteEngine,
+                    RailOpsClient::getAllLocomotives, RailOpsClient::fetchLocomotives, RailOpsClient::upsertLocomotives);
 
     private final EntityType _type;
     private final List<FieldSpec<J, A, U>> _fields;
     private final FieldSpec<J, A, U> _road;
     private final FieldSpec<J, A, U> _number;
     private final FieldSpec<J, A, U> _required;
+    private final FieldSpec<J, A, U> _model;
     private final Function<A, String> _apiId;
     private final Function<A, RosterModels.Railroad> _apiRailroad;
     private final Supplier<U> _newRow;
     private final Function<OperationsRoster, List<J>> _list;
+    private final BiFunction<OperationsRoster, String, J> _find;
     private final BiFunction<OperationsRoster, J, Map<FieldSpec<J, ?, ?>, String>> _read;
     private final Create<J> _create;
     private final Write<J> _write;
+    private final BiConsumer<OperationsRoster, J> _delete;
     private final ListAll<A> _listApi;
+    private final Fetch<A> _fetch;
     private final Upsert<A, U> _upsert;
 
     private RosterKind(EntityType type, List<FieldSpec<J, A, U>> fields, FieldSpec<J, A, U> road,
-            FieldSpec<J, A, U> number, FieldSpec<J, A, U> required, Function<A, String> apiId,
-            Function<A, RosterModels.Railroad> apiRailroad, Supplier<U> newRow,
-            Function<OperationsRoster, List<J>> list, BiFunction<OperationsRoster, J, Map<FieldSpec<J, ?, ?>, String>> read,
-            Create<J> create, Write<J> write, ListAll<A> listApi, Upsert<A, U> upsert) {
+            FieldSpec<J, A, U> number, FieldSpec<J, A, U> required, @CheckForNull FieldSpec<J, A, U> model,
+            Function<A, String> apiId, Function<A, RosterModels.Railroad> apiRailroad, Supplier<U> newRow,
+            Function<OperationsRoster, List<J>> list, BiFunction<OperationsRoster, String, J> find,
+            BiFunction<OperationsRoster, J, Map<FieldSpec<J, ?, ?>, String>> read,
+            Create<J> create, Write<J> write, BiConsumer<OperationsRoster, J> delete, ListAll<A> listApi,
+            Fetch<A> fetch, Upsert<A, U> upsert) {
         _type = type;
         _fields = fields;
         _road = road;
         _number = number;
         _required = required;
+        _model = model;
         _apiId = apiId;
         _apiRailroad = apiRailroad;
         _newRow = newRow;
         _list = list;
+        _find = find;
         _read = read;
         _create = create;
         _write = write;
+        _delete = delete;
         _listApi = listApi;
+        _fetch = fetch;
         _upsert = upsert;
     }
 
@@ -130,6 +151,15 @@ public final class RosterKind<J extends RollingStock, A, U extends SyncRequests.
         return _required;
     }
 
+    /**
+     * @return the engine model field, whose value decides which {@link FieldSpec#isOnModel()}
+     *         values an item shares with others; null for cars
+     */
+    @CheckForNull
+    public FieldSpec<J, A, U> getModel() {
+        return _model;
+    }
+
     public String apiId(A item) {
         return _apiId.apply(item);
     }
@@ -152,6 +182,20 @@ public final class RosterKind<J extends RollingStock, A, U extends SyncRequests.
         return _list.apply(roster);
     }
 
+    /**
+     * @param roster the JMRI roster
+     * @param id     a JMRI operations ID
+     * @return the item, or null
+     */
+    @CheckForNull
+    public J find(OperationsRoster roster, String id) {
+        return _find.apply(roster, id);
+    }
+
+    public void delete(OperationsRoster roster, J item) {
+        _delete.accept(roster, item);
+    }
+
     public Map<FieldSpec<J, ?, ?>, String> read(OperationsRoster roster, J item) {
         return _read.apply(roster, item);
     }
@@ -167,6 +211,18 @@ public final class RosterKind<J extends RollingStock, A, U extends SyncRequests.
 
     public List<A> listApi(RailOpsClient client) throws ApiException, InterruptedException {
         return _listApi.list(client);
+    }
+
+    /**
+     * @param client the API client
+     * @param ids    at most {@link RailOpsClient#MAX_FETCH_BATCH} IDs
+     * @return the items found and the IDs that were not
+     * @throws ApiException         if the call fails
+     * @throws InterruptedException if interrupted
+     */
+    public SyncModels.FetchResult<A> fetch(RailOpsClient client, List<String> ids)
+            throws ApiException, InterruptedException {
+        return _fetch.fetch(client, ids);
     }
 
     public SyncModels.UpsertResult<A> upsert(RailOpsClient client, String installationId, List<U> rows)

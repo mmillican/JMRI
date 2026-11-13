@@ -409,7 +409,7 @@ public final class Reconciler {
         }
     }
 
-    private static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> String lookupWrite(
+    static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> String lookupWrite(
             LookupMapper mapper, FieldContext ctx, FieldSpec<J, A, U> f, @CheckForNull String current, String railOpsId)
             throws FieldValueException {
         String v = mapper.chooseJmriValue(f.getLookupType(), current, railOpsId);
@@ -629,7 +629,7 @@ public final class Reconciler {
         }
     }
 
-    private static void addLookupLink(Map<String, SyncRequests.LinkUpsertItem> links, LookupMapper mapper,
+    static void addLookupLink(Map<String, SyncRequests.LinkUpsertItem> links, LookupMapper mapper,
             EntityType type, @CheckForNull String jmriValue, @CheckForNull String railOpsId) {
         if (jmriValue == null || railOpsId == null || railOpsId.equals(mapper.railOpsId(type, jmriValue))) {
             return;
@@ -749,7 +749,7 @@ public final class Reconciler {
         return Bundle.getMessage("Field_" + name); // NOI18N
     }
 
-    private static String holdReason(FieldValueException e) {
+    static String holdReason(FieldValueException e) {
         String key = e.getReason() == FieldValueException.Reason.UNMAPPED_LOOKUP
                 ? "ReconcileHeldUnmapped" : "ReconcileHeldInvalid"; // NOI18N
         return Bundle.getMessage(key, fieldLabel(e.getField()), e.getValue());

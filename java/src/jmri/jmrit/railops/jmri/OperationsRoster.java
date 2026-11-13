@@ -90,6 +90,42 @@ public class OperationsRoster {
     }
 
     /**
+     * @param id a JMRI operations ID (road + number)
+     * @return the car, or null
+     */
+    @CheckForNull
+    public Car findCarById(String id) {
+        return onLayout(() -> _cars.getById(id));
+    }
+
+    /**
+     * @param id a JMRI operations ID (road + number)
+     * @return the engine, or null
+     */
+    @CheckForNull
+    public Engine findEngineById(String id) {
+        return onLayout(() -> _engines.getById(id));
+    }
+
+    /**
+     * Delete a car from the JMRI roster.
+     *
+     * @param car the car
+     */
+    public void deleteCar(Car car) {
+        ThreadingUtil.runOnLayout(() -> _cars.deregister(car));
+    }
+
+    /**
+     * Delete an engine from the JMRI roster.
+     *
+     * @param engine the engine
+     */
+    public void deleteEngine(Engine engine) {
+        ThreadingUtil.runOnLayout(() -> _engines.deregister(engine));
+    }
+
+    /**
      * Count how many cars and engines use each road, car type and engine model.
      *
      * @return for {@link EntityType#RAILROAD}, {@link EntityType#CAR_TYPE} and
