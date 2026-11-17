@@ -854,7 +854,16 @@ public final class SyncEngine {
     }
 
     private static boolean needsPush(ItemPlan<?, ?, ?> plan) {
-        return plan.writesRailOps() || relinkNeeded(plan);
+        return plan.writesRailOps() || relinkNeeded(plan) || fingerprintChanged(plan);
+    }
+
+    /**
+     * True when the JMRI item no longer has the fingerprint RailOps' link records, for example
+     * after RailOps values were written to it. The row is sent anyway so the link keeps a
+     * fingerprint a renumber made while the add-on is off can be paired by.
+     */
+    private static boolean fingerprintChanged(ItemPlan<?, ?, ?> plan) {
+        return plan.after != null && !Fingerprint.of(plan.after).equals(plan.tracked.getFingerprint());
     }
 
     @CheckForNull
@@ -969,6 +978,7 @@ public final class SyncEngine {
             t.setExternalId(plan.externalId);
             t.linkConfirmed();
             t.setParked(false);
+            t.setFingerprint(Fingerprint.of(plan.after));
         } else if (plan.externalId != null) {
             t.renumbered(plan.externalId);
         }

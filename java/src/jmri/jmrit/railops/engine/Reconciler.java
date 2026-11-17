@@ -601,7 +601,8 @@ public final class Reconciler {
                 byRow.put(r.clientRowId, r);
             }
             for (int i = 0; i < batch.size(); i++) {
-                applyRow(kind, batch.get(i), byRow.get(Integer.toString(i)), tracked, result);
+                applyRow(kind, batch.get(i), byRow.get(Integer.toString(i)), rows.get(i).externalFingerprint, tracked,
+                        result);
             }
             _store.save();
             done += batch.size();
@@ -611,7 +612,7 @@ public final class Reconciler {
     }
 
     private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> void applyRow(RosterKind<J, A, U> kind,
-            ReconcileItem<J, A, U> item, @CheckForNull SyncModels.UpsertRowResult<A> r,
+            ReconcileItem<J, A, U> item, @CheckForNull SyncModels.UpsertRowResult<A> r, String fingerprint,
             Map<String, TrackedItem> tracked, Result result) {
         if (r == null || r.outcome == RowOutcome.FAILED || r.outcome == RowOutcome.UNKNOWN || r.id == null) {
             String message = r == null ? Bundle.getMessage("ReconcileNoResult")
@@ -639,7 +640,9 @@ public final class Reconciler {
             default:
                 break;
         }
-        tracked.put(r.id, new TrackedItem(externalId, shadow(kind, item, after)));
+        TrackedItem t = new TrackedItem(externalId, shadow(kind, item, after));
+        t.setFingerprint(fingerprint);
+        tracked.put(r.id, t);
     }
 
     private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> U row(RosterKind<J, A, U> kind,
@@ -650,7 +653,7 @@ public final class Reconciler {
             case MATCH:
                 row.id = kind.apiId(item.getApi());
                 row.externalId = item.getJmriId();
-                row.externalFingerprint = item.getFingerprint();
+                row.externalFingerprint = matchedFingerprint(item);
                 row.railroadId = item.getApiValues().get(kind.getRoad());
                 row.roadNumber = item.getApiValues().get(kind.getNumber());
                 for (ReconcileItem.FieldDiff<J, A, U> d : item.getDiffs()) {
@@ -752,6 +755,21 @@ public final class Reconciler {
         }
         Map<FieldSpec<J, ?, ?>, String> after = kind.read(_roster, created);
         item.created(created, created.getId(), Fingerprint.of(after));
+    }
+
+    /**
+     * The fingerprint a matched JMRI item will have once the RailOps values are written to it,
+     * so a later renumber made while JMRI is closed can still be paired by it.
+     */
+    private static <J extends RollingStock, A, U extends SyncRequests.UpsertRow> String matchedFingerprint(
+            ReconcileItem<J, A, U> item) {
+        Map<FieldSpec<J, ?, ?>, String> values = new LinkedHashMap<>(item.getJmriValues());
+        for (ReconcileItem.FieldDiff<J, A, U> d : item.getDiffs()) {
+            if (d.getResolution() == ReconcileItem.Resolution.TO_JMRI) {
+                values.put(d.getField(), d.getJmriWrite());
+            }
+        }
+        return Fingerprint.of(values);
     }
 
     private <J extends RollingStock, A, U extends SyncRequests.UpsertRow> void writeToJmri(RosterKind<J, A, U> kind,

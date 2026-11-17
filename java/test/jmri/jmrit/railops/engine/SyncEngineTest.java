@@ -29,6 +29,7 @@ import jmri.jmrit.railops.api.model.RowOutcome;
 import jmri.jmrit.railops.api.model.SyncModels;
 import jmri.jmrit.railops.api.model.SyncRequests;
 import jmri.jmrit.railops.api.model.WinningSide;
+import jmri.jmrit.railops.fields.Fingerprint;
 import jmri.jmrit.railops.jmri.OperationsRoster;
 import jmri.jmrit.railops.state.ConflictRecord;
 import jmri.jmrit.railops.state.SyncState;
@@ -301,11 +302,19 @@ public class SyncEngineTest extends OperationsTestCase {
 
         assertEquals("Green", c.getColorName());
         assertEquals("Green", shadow("car-1").get("color"));
-        assertTrue(api.carRows.isEmpty(), "nothing to send");
+        assertEquals(1, api.carRows.size(), "sent only to refresh the link's fingerprint");
+        SyncRequests.CarUpsertRow row = api.carRows.get(0);
+        assertFalse(row.color.isSet(), "no field values");
+        assertEquals(Fingerprint.of(roster.readCar(c)), row.externalFingerprint);
+        assertEquals(row.externalFingerprint, tracked("car-1").getFingerprint());
         assertEquals(1, result.getUpdatedInJmri());
         assertEquals(1, result.getNotLinked());
         assertEquals(2, result.getChanges());
         assertEquals(102L, store.getState().getCursor());
+
+        api.carRows.clear();
+        engine(false).run();
+        assertTrue(api.carRows.isEmpty(), "nothing more to send");
     }
 
     @Test
@@ -887,7 +896,9 @@ public class SyncEngineTest extends OperationsTestCase {
         shadow.put("length", Integer.toString(length));
         shadow.put("color", color);
         shadow.put("built", null);
-        store.getState().getCars().put(id, new TrackedItem(c.getId(), shadow));
+        TrackedItem t = new TrackedItem(c.getId(), shadow);
+        t.setFingerprint(Fingerprint.of(roster.readCar(c)));
+        store.getState().getCars().put(id, t);
         return c;
     }
 
@@ -911,7 +922,9 @@ public class SyncEngineTest extends OperationsTestCase {
         shadow.put("model", "lm-1");
         shadow.put("length", "56");
         shadow.put("hp", Integer.toString(hp));
-        store.getState().getLocomotives().put(id, new TrackedItem(e.getId(), shadow));
+        TrackedItem t = new TrackedItem(e.getId(), shadow);
+        t.setFingerprint(Fingerprint.of(roster.readEngine(e)));
+        store.getState().getLocomotives().put(id, t);
         return e;
     }
 

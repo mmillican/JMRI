@@ -37,6 +37,8 @@ public class TrackedItem {
     private boolean removedInJmri;
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     private boolean parked;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String fingerprint;
 
     public TrackedItem() {
     }
@@ -183,5 +185,18 @@ public class TrackedItem {
 
     public void setParked(boolean parked) {
         this.parked = parked;
+    }
+
+    /**
+     * @return the JMRI fingerprint last sent to RailOps' link, or null if none was recorded;
+     *         a renumber made while the add-on was off is paired by it
+     */
+    @CheckForNull
+    public String getFingerprint() {
+        return fingerprint;
+    }
+
+    public void setFingerprint(@CheckForNull String fingerprint) {
+        this.fingerprint = fingerprint;
     }
 }

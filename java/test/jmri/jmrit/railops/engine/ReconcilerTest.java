@@ -198,8 +198,11 @@ public class ReconcilerTest extends OperationsTestCase {
         assertEquals(40, row.length.getValue());
         assertFalse(row.color.isSet(), "RailOps owns color");
         assertEquals("Red", c.getColorName());
+        assertEquals(jmri.jmrit.railops.fields.Fingerprint.of(roster.readCar(c)), row.externalFingerprint,
+                "the fingerprint the car has after the match, so a renumber can be paired later");
         TrackedItem t = store.getState().getCars().get("car-1");
         assertEquals("MVL1", t.getExternalId());
+        assertEquals(row.externalFingerprint, t.getFingerprint(), "kept, so a later sync knows when it changes");
         assertEquals("40", t.getShadow().get("length"));
         assertEquals("Red", t.getShadow().get("color"));
         assertTrue(t.getShadow().containsKey("built"));
