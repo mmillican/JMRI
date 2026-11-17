@@ -469,6 +469,33 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
 11. The add-on JAR alone, dropped into a stock JMRI 5.7.1 install's settings `lib/`, registers its
     menu, pane and startup action.
 
+**Run 2026-11-17.** Items 1 to 8 and 10 are automated in `java/test/jmri/jmrit/railops/engine/LiveSyncTest.java`,
+which skips itself unless `RAILOPS_LIVE_KEY_FILE` names a file holding a key for a throwaway account.
+It seeds both sides with per-run road numbers, drives the add-on's own classes against the API and
+deletes what it created (the conflicts it records stay, since the API cannot delete them). Item 10
+also runs when `RAILOPS_LIVE_KEY_FILE_2` names a key for a second account; it touches only cars it
+creates there and skips that account's existing roster at reconcile. All 9 passed against the local
+Aspire stack. Notes:
+
+- Item 1 checks the incompatible case two ways: the server answers `compatible: false` for
+  `protocolVersion=999`, and a sync whose handshake says incompatible stops before sending a
+  pending JMRI edit.
+- Item 3 also covers a car held at reconcile: once its type is mapped, reconciling again offers it.
+- Item 7 simulates the response being lost after the server applied the rows; the retry comes back
+  `Unchanged` for each row and creates nothing.
+- Item 5 found a bug, now fixed: link fingerprints went stale whenever RailOps values were written
+  to a JMRI item (at the reconcile match, and on any later sync where only RailOps changed), so a
+  renumber made while JMRI was closed was offered as a new car instead of being paired. The match
+  now records the fingerprint the item has after the RailOps values are written; each tracked item
+  keeps the fingerprint last sent, and a sync sends a row to refresh the link whenever it changes.
+  Existing profiles have no stored fingerprint, so their first sync after this change sends every
+  linked item once (each comes back `Unchanged`).
+- Item 9 (UI responsiveness, clean shutdown during a sync) was checked by hand in a running JMRI on
+  2026-11-17 and works. Item 11 waits for step 10.
+- Item 10 runs a second profile (its own state file, roster and key) in the same JVM: the two
+  installation IDs differ, nothing either profile does shows up in the other account or the other
+  profile's state, and a RailOps edit in the second account reaches only the second profile.
+
 ## Risks / open questions
 
 - **Packaging location (decided 2026-11-12).** A new top-level `railops-addon/` folder holds the
