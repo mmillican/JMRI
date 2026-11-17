@@ -130,9 +130,7 @@ public class RailOpsPreferencesPanel extends JPanel implements PreferencesPanel 
 
     private JPanel buildSyncPanel() {
         JPanel p = titled("SettingsSync");
-        JLabel intervalLabel = new JLabel(Bundle.getMessage("SettingsInterval"));
-        intervalLabel.setLabelFor(intervalSpinner);
-        addRow(p, 0, intervalLabel, intervalSpinner, new JLabel(Bundle.getMessage("SettingsMinutes")));
+        // the interval is kept but not shown while automatic syncs are deferred (rewrite plan, step 9)
         commentSyncCheckBox.setToolTipText(Bundle.getMessage("SettingsCommentSyncTip"));
         addWide(p, 1, commentSyncCheckBox);
         return p;

@@ -386,17 +386,44 @@ Steps 1 to 4 can land without any user-visible sync.
      linked items whose values changed, not a renumber, and are merged as such. Not yet run against
      live data.
 
-### 9. Background service and Sync window
+### 9. Sync window (manual sync only)
 
-1. Start `SyncService` from the existing `StartupActionFactory` registration (or a
-   `PreferencesManager` if that turns out to load earlier), only when a key is set and the first
-   reconcile is done.
-2. Schedule: every 15 min by default, on debounced JMRI changes, and on "Sync now". Pause when the
-   key is rejected or the protocol is incompatible.
-3. Rewrite `RailOpsSyncPanel` as the Sync window: status line (last sync, account, next run), Sync
-   now, pending items (held rows, delete prompts, failed rows, negotiated fields), recent conflicts,
-   and buttons for the mapping and reconcile dialogs. Keep "Open RailOps" from `OpenWebAppAction`.
-4. Stop the executor cleanly on JMRI shutdown (`ShutDownManager` task) after the current batch.
+Automatic syncs are tabled (decided 2026-11-12): no timer and no sync on JMRI changes for now. A
+sync runs only when the user clicks Sync Now. See "Deferred" under "Out of scope".
+
+1. Start `ChangeTracker` with JMRI from the existing `StartupActionFactory` registration (or a
+   `PreferencesManager` if that loads earlier), when a key is set and the first reconcile is done,
+   so renumbers and deletes are seen even before the Sync window opens. It only records; it never
+   syncs. Its `SETTLED` event stays unused.
+2. Run Sync Now, conflict choices and delete choices on one background thread, so they never
+   overlap and nothing blocks the EDT (`resolveConflict` and `settleDeleted` wait for the run lock).
+3. Rewrite `RailOpsSyncPanel` as the Sync window: status line (last sync, account), Sync Now,
+   pending items (held rows, delete prompts, failed rows, missing in JMRI), open conflicts with a
+   choice of side, recent conflicts, and the mapping and reconcile buttons. Keep "Open RailOps"
+   from `OpenWebAppAction`.
+4. On JMRI shutdown (`ShutDownManager` task), let a running sync finish its current batch.
+
+   Done 2026-11-12: `engine/SyncService`, `engine/SyncStatus`, `engine/TrackerStartup`, and the
+   rewritten `swing/RailOpsSyncPanel`. Choices and findings:
+   - `TrackerStartup` is a `PreferencesManager`, so JMRI calls it for every profile load without
+     the user adding a startup action. It starts the tracker on the GUI thread after startup, and
+     only for a profile with a key and a finished first reconcile, because watching cars loads
+     the operations roster.
+   - `SyncService` is one daemon thread. Sync Now, conflict choices, delete choices and the
+     window's status read all queue on it, so the window never reads state a run is changing
+     and nothing waits on the run lock on the EDT. On shutdown it waits up to 30 s, then
+     interrupts; per-batch saves and the end-of-run cursor make that safe.
+   - The window: a status line (last sync time and account, saved in the state; linked counts;
+     the last result or choice in this session), a "Needs Attention" table (open conflicts,
+     deleted in RailOps, missing in JMRI, deleted in JMRI and waiting to unlink, items that did
+     not sync) with Keep JMRI Value, Keep RailOps Value, Delete in JMRI and Keep in JMRI, Unlink
+     for the selected rows, a "Recent Conflicts" table (newest 200), and the three action rows.
+     The roster count box and Refresh Counts are gone; the linked counts replace them. The
+     problems dialog after a sync is replaced by the table.
+   - A conflict choice is saved at once and applied by the next Sync Now; the window says so.
+   - The preferences pane no longer shows the sync interval (the setting is kept for later).
+   - Not done: "missing in JMRI" has no action in the window; the note points to Match Cars and
+     Engines, which pairs renumbers. Not yet run against live data.
 
 ### 10. Packaging and release
 
@@ -476,6 +503,11 @@ Against the Aspire stack (`http://localhost:5000`), a real API key and a scratch
     (`railOpsValue`, `externalValue`), or let a resolution set the values.
 
 ## Out of scope
+
+- **Deferred: automatic syncs** (tabled 2026-11-12). The original step 9 had a `SyncService` that
+  ran every 15 minutes, on `ChangeTracker`'s `SETTLED` event (30 s after the last JMRI edit) and
+  on Sync Now, and paused when the key was rejected or the protocol incompatible. The pieces it
+  needs are in place: the run lock, the tracker and its debounce.
 
 - JMRI-only roster fields (owner, model weight, car flags, engine built). Blocked on the backend
   follow-up; the add-on only promises not to clear them.

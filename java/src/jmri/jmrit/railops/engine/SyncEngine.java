@@ -346,6 +346,9 @@ public final class SyncEngine {
             }
         }
         result._openConflicts = (int) state.getConflicts().stream().filter(ConflictRecord::isOpen).count();
+        state.setLastSyncUtc(now());
+        state.setAccountName(h.accountName);
+        _store.save();
         return result;
     }
 

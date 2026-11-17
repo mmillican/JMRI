@@ -7,6 +7,7 @@ import java.util.TreeMap;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import jmri.jmrit.railops.api.model.EntityType;
 
 /**
@@ -30,6 +31,10 @@ public class SyncState {
     private Map<String, TrackedItem> cars = new TreeMap<>();
     private Map<String, TrackedItem> locomotives = new TreeMap<>();
     private List<ConflictRecord> conflicts = new ArrayList<>();
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String lastSyncUtc;
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String accountName;
 
     public int getSchemaVersion() {
         return schemaVersion;
@@ -104,6 +109,28 @@ public class SyncState {
 
     public void setConflicts(List<ConflictRecord> conflicts) {
         this.conflicts = conflicts == null ? new ArrayList<>() : new ArrayList<>(conflicts);
+    }
+
+    /**
+     * @return when the last sync finished (ISO-8601 UTC), or null if none has
+     */
+    public String getLastSyncUtc() {
+        return lastSyncUtc;
+    }
+
+    public void setLastSyncUtc(String lastSyncUtc) {
+        this.lastSyncUtc = lastSyncUtc;
+    }
+
+    /**
+     * @return the RailOps account the last sync reached, for display
+     */
+    public String getAccountName() {
+        return accountName;
+    }
+
+    public void setAccountName(String accountName) {
+        this.accountName = accountName;
     }
 
     /**
