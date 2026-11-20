@@ -437,6 +437,27 @@ sync runs only when the user clicks Sync Now. See "Deferred" under "Out of scope
    `User-Agent`.
 4. Write user-facing install and first-sync docs (where they live is a decision for later).
 
+**Done 2026-11-17 (1 to 3).**
+
+- `railops-addon/build.xml` compiles only `jmri/jmrit/railops/**` against an installed JMRI
+  (`jmri.home`), with an empty source path so no JMRI class comes from this repo's sources. The
+  ServiceProvider processor writes services files listing only the add-on's four providers. The JAR
+  is `build/railops-sync-<version>.jar`. The old `jar-railops` target in the upstream `build.xml`
+  (which copied JMRI's whole services files) is removed, so `build.xml` matches upstream again.
+- `ant linkcheck` (`railops-addon/LinkCheck.java`) checks every class, method and field the JAR uses
+  from JMRI and the libraries JMRI ships against another install. The JAR built against JMRI 5.16
+  links cleanly against 5.7.1 (the release archive's `jmri.jar` and `lib`), 5.16 and this repo's
+  5.17 development build.
+- Building against 5.16 found two breaks, both fixed: `JsonNode.properties()` is Jackson 2.15 and
+  JMRI 5.7.1 to 5.16 ship 2.13 (now `fieldNames()`), and JMRI renamed `Car.getColor`/`setColor` to
+  `getColorName`/`setColorName` after 5.16 with no alias (now `fields/CarColor`, which finds
+  whichever pair the running JMRI has).
+- Version is 2.0.0.0. The preferences pane and the `User-Agent` already showed it.
+- `railops-addon/README.md` covers building, checking and installing. Item 4 (user docs) is still
+  open.
+- Not done: verification item 11 (install the JAR into a stock JMRI and see the menu, pane and
+  startup action) needs a running JMRI.
+
 ### 11. DecoderPro roster (follow-on within Phase 1)
 
 The parent plan wants locomotives synced to both the DecoderPro roster and operations engines, with
