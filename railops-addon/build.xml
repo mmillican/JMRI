@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Builds the RailOps Sync add-on JAR on its own, outside JMRI's build.
+
+  The add-on is compiled against an installed JMRI release (its jmri.jar and lib folder), not
+  against this repository's JMRI sources, so it only uses API that release has. Point jmri.home
+  at the oldest release the add-on supports:
+
+    ant '-Djmri.home=C:\Program Files (x86)\JMRI'
+
+  (PowerShell needs the quotes around the whole argument.) JMRI_HOME works instead of jmri.home.
+
+  The JAR goes in build/ and is installed by copying it into the JMRI settings "lib" folder
+  (JMRI 5.7.1 and later load plugin JARs from there).
+-->
+<project name="railops-addon" default="jar" basedir=".">
+
+    <property name="repo" location=".."/>
+    <property name="src" location="${repo}/java/src"/>
+    <property name="build" location="build"/>
+    <property name="classes" location="${build}/classes"/>
+    <property environment="env"/>
+    <condition property="jmri.home" value="${env.JMRI_HOME}">
+        <isset property="env.JMRI_HOME"/>
+    </condition>
+
+    <!-- version.major and so on, as the add-on reads them at run time -->
+    <loadproperties srcfile="${src}/jmri/jmrit/railops/RailOps.properties">
+        <filterchain>
+            <linecontains>
+                <contains value="version."/>
+            </linecontains>
+        </filterchain>
+    </loadproperties>
+    <property name="addon.version" value="${version.major}.${version.minor}.${version.patch}.${version.build}"/>
+    <property name="jar.file" location="${build}/railops-sync-${addon.version}.jar"/>
+
+    <target name="check">
+        <fail unless="jmri.home"
+              message="Set jmri.home (or JMRI_HOME) to an installed JMRI, for example '-Djmri.home=C:\Program Files (x86)\JMRI'"/>
+        <fail message="${jmri.home}/jmri.jar not found">
+            <condition>
+                <not>
+                    <available file="${jmri.home}/jmri.jar"/>
+                </not>
+            </condition>
+        </fail>
+        <echo message="Building RailOps Sync ${addon.version} against ${jmri.home}"/>
+    </target>
+
+    <path id="compile.path">
+        <pathelement location="${jmri.home}/jmri.jar"/>
+        <fileset dir="${jmri.home}/lib" includes="*.jar"/>
+        <!-- annotations JMRI releases do not ship; not needed at run time -->
+        <pathelement location="${repo}/lib/jsr305.jar"/>
+        <fileset dir="${repo}/lib" includes="spotbugs-annotations-*.jar"/>
+    </path>
+
+    <target name="clean" description="delete the build folder">
+        <delete dir="${build}"/>
+    </target>
+
+    <target name="compile" depends="check">
+        <delete dir="${classes}"/>
+        <mkdir dir="${classes}"/>
+        <!-- sourcepath is empty so JMRI classes come from jmri.jar, never from this repo's sources;
+             the ServiceProvider processor writes META-INF/services for the add-on's classes only -->
+        <javac srcdir="${src}" sourcepath="" destdir="${classes}" includes="jmri/jmrit/railops/**/*.java"
+               release="11" encoding="UTF-8" debug="true" includeantruntime="false" fork="true">
+            <classpath refid="compile.path"/>
+            <compilerarg value="-processor"/>
+            <compilerarg value="org.netbeans.modules.openide.util.ServiceProviderProcessor"/>
+            <compilerarg value="-Xlint:-options"/>
+        </javac>
+        <copy todir="${classes}">
+            <fileset dir="${src}" includes="jmri/jmrit/railops/**/*.properties"/>
+        </copy>
+    </target>
+
+    <target name="jar" depends="compile" description="build the add-on JAR">
+        <delete>
+            <fileset dir="${build}" includes="railops-sync-*.jar" erroronmissingdir="false"/>
+        </delete>
+        <jar destfile="${jar.file}" basedir="${classes}">
+            <manifest>
+                <attribute name="Implementation-Title" value="RailOps Sync for JMRI"/>
+                <attribute name="Implementation-Version" value="${addon.version}"/>
+                <attribute name="Implementation-Vendor" value="InternetMill LLC / Matt Millican"/>
+            </manifest>
+        </jar>
+        <echo message="Built ${jar.file}"/>
+    </target>
+
+    <!-- Check the JAR's references against another JMRI install, for example the newest release:
+         ant linkcheck '-Djmri.home=<oldest supported JMRI>' '-Dcheck.home=<newest JMRI>' -->
+    <target name="linkcheck" depends="jar"
+            description="check the JAR links against jmri.home, and check.home if set">
+        <property name="check.home" value="${jmri.home}"/>
+        <java sourcefile="LinkCheck.java" fork="true" failonerror="true">
+            <arg file="${jar.file}"/>
+            <arg file="${jmri.home}/jmri.jar"/>
+            <arg file="${jmri.home}/lib"/>
+        </java>
+        <java sourcefile="LinkCheck.java" fork="true" failonerror="true">
+            <arg file="${jar.file}"/>
+            <arg file="${check.home}/jmri.jar"/>
+            <arg file="${check.home}/lib"/>
+        </java>
+    </target>
+</project>
