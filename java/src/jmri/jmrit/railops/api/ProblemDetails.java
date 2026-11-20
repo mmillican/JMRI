@@ -5,8 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 
 /**
  * RFC 7807 problem details as the API returns them.
@@ -72,14 +72,17 @@ public class ProblemDetails {
                 messages.add(field.isEmpty() ? message : field + ": " + message);
             }
         } else if (errors.isObject()) {
-            for (Map.Entry<String, JsonNode> f : errors.properties()) {
+            // fieldNames, not properties(): JMRI 5.16 ships Jackson 2.13, which lacks properties()
+            for (Iterator<String> names = errors.fieldNames(); names.hasNext();) {
+                String name = names.next();
+                JsonNode value = errors.get(name);
                 List<String> texts = new ArrayList<>();
-                if (f.getValue().isArray()) {
-                    f.getValue().forEach(t -> texts.add(t.asText()));
+                if (value.isArray()) {
+                    value.forEach(t -> texts.add(t.asText()));
                 } else {
-                    texts.add(f.getValue().asText());
+                    texts.add(value.asText());
                 }
-                messages.add(f.getKey() + ": " + String.join(", ", texts));
+                messages.add(name + ": " + String.join(", ", texts));
             }
         }
         return messages;

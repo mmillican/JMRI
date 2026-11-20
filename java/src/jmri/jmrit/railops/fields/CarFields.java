@@ -78,7 +78,7 @@ public final class CarFields {
 
     public static final FieldSpec<Car, RosterModels.Car, CarUpsertRow> COLOR =
             FieldSpec.<Car, RosterModels.Car, CarUpsertRow>builder("color", Owner.RAILOPS)
-                    .jmri(Car::getColorName, Car::setColorName)
+                    .jmri(CarColor::get, CarColor::set)
                     .register(n -> InstanceManager.getDefault(CarColors.class).addName(n))
                     .api(c -> c.color, (r, v) -> r.color = v == null ? Patch.clear() : Patch.of(v))
                     .convert(FieldSpec.TEXT, FieldSpec.TEXT)
